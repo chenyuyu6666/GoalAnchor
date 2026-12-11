@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 
+import pytest
+
+from goalanchor._antigravity import grants
 from goalanchor._version import __version__
 from goalanchor.mcp_server import GATES, LATEST_PROTOCOL, PROTOCOL_VERSIONS, handle, serve
 
@@ -46,13 +50,15 @@ def test_notifications_get_no_response() -> None:
     assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 
 
-def test_tools_list_exposes_gate_and_capabilities_only() -> None:
+def test_tools_list_exposes_gate_capabilities_and_preflight() -> None:
     tools = handle(_request("tools/list"))["result"]["tools"]
     names = [tool["name"] for tool in tools]
-    assert names == ["goalanchor_gate", "goalanchor_capabilities"]
+    assert names == ["goalanchor_gate", "goalanchor_preflight", "goalanchor_capabilities"]
     gate_schema = next(tool for tool in tools if tool["name"] == "goalanchor_gate")["inputSchema"]
     assert gate_schema["required"] == ["phase", "record"]
     assert set(gate_schema["properties"]["phase"]["enum"]) == set(GATES)
+    preflight = next(tool for tool in tools if tool["name"] == "goalanchor_preflight")
+    assert preflight["inputSchema"]["required"] == ["record"]
 
 
 def test_gate_tool_passes_a_complete_root_fix_record() -> None:
@@ -96,6 +102,66 @@ def test_capabilities_tool_states_the_honest_boundary() -> None:
     assert payload["boundaries"]["execution_grant"] is False
     assert payload["boundaries"]["tool_interception"] is False
     assert payload["boundaries"]["model_review"] is False
+    assert payload["boundaries"]["preflight_host_grants"] is True
+
+
+def test_preflight_rejects_malformed_record() -> None:
+    malformed = handle(_request("tools/call", {"name": "goalanchor_preflight",
+                                              "arguments": {"record": {}}}))
+    assert malformed["result"]["isError"] is True
+    wrong_type = handle(_request("tools/call", {"name": "goalanchor_preflight",
+                                               "arguments": {"conversation_id": 1, "record": {}}}))
+    assert wrong_type["result"]["isError"] is True
+
+
+def test_preflight_issues_and_hook_consumes_exact_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GOALANCHOR_ANTIGRAVITY_GRANTS", str(tmp_path / "grants.sqlite3"))
+    record = {
+        "contract": {
+            "task_objective": "修复登录超时并交付",
+            "constraints": ["保留 API"],
+            "acceptance_criteria": ["登录回归通过"],
+            "current_blocking_uncertainty": None,
+            "stage": "PLAN",
+            "deliverables": ["修复与测试"],
+        },
+        "work_items": [{
+            "item_id": "W1", "issue": "登录超时", "input_evidence": ["E1"],
+            "action": "修改超时", "expected_decision_impact": "完成回归",
+            "exit_criterion": "登录回归通过", "expected_result": "登录成功",
+            "decision_link": "交付修复",
+            "assumptions": [], "assumptions_verified": False, "unverified_patch_refs": [],
+        }],
+        "structure_review": {},
+        "verify": {
+            "verification_object": "登录修复", "decision_significance": "决定是否交付",
+            "exit_criterion": "固定回归用例全部通过", "observable": True, "finite": True,
+        },
+        "execute": {
+            "plan_state": "VERIFY", "verify_passed": True, "constraints_acknowledged": True,
+            "change_scope": "登录超时", "recovery_path": "恢复原修改",
+        },
+        "operations": [{"tool": "run_command", "input": {"CommandLine": "echo ENFORCE_TEST"}}],
+    }
+    response = handle(_request("tools/call", {"name": "goalanchor_preflight", "arguments": {
+        "conversation_id": "conv-1", "model": "model-1", "record": record,
+    }}))
+    payload = json.loads(response["result"]["content"][0]["text"])
+    assert payload["passed"] is True
+    assert len(payload["grants"]) == 1
+    consumed = grants.consume("conv-1", "model-1", "run_command", {"CommandLine": "echo ENFORCE_TEST"})
+    assert consumed is not None
+    assert grants.consume("conv-1", "model-1", "run_command", {"CommandLine": "echo ENFORCE_TEST"}) is None
+
+    wildcard = handle(_request("tools/call", {"name": "goalanchor_preflight",
+                                             "arguments": {"record": record}}))
+    wildcard_payload = json.loads(wildcard["result"]["content"][0]["text"])
+    assert wildcard_payload["passed"] is True
+    assert grants.consume(
+        "conv-2", "model-2", "run_command", {"CommandLine": "echo ENFORCE_TEST"}
+    ) is not None
 
 
 def test_unknown_method_and_malformed_messages_are_reported() -> None:

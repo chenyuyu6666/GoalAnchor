@@ -1,8 +1,8 @@
 {
   "schema": "goalanchor.host-matrix/v1",
   "baseline": "v0.10.3 released at 9423510; current master b7c0e70",
-  "updated_at": "2026-11-18",
-  "updated_note": "2026-11-18: current repository, release, host versions and evidence versions are separated explicitly. Codex is installed at 0.169.0, its App Server deep loop was re-verified on 0.167.2, and the original loop was recorded on 0.163.0; ZCode is installed at 3.18.2/CLI 0.17.1 while its protocol evidence came from 3.16.3/0.17.0; PI-Desktop has UI 0.22.0 and installed plugin 0.10.1.",
+  "updated_at": "2026-12-11",
+  "updated_note": "Antigravity IDE MCP call, IDE hook denial and outer-workspace plugin/Skill mirror verified; plugin/hook/MCP/install closure complete.",
   "evidence_rule": "CLI presence, fixtures, protocol simulations and package tests do not prove a native Strict full loop.",
   "hosts": [
     {
@@ -143,6 +143,31 @@
         "positive": "phase=closure, requested_level='Root Fix' with evidence/root cause/build success -> {findings: [], passed: true}",
         "negative": "phase=closure, requested_level='Product Closure' without artifact manifest -> {passed: false, findings: [ARTIFACT_MANIFEST_REQUIRED], recommended_level: 'Build Success'}",
         "boundary": "Deterministic closure gate only; the Strict UNKNOWN/reconcile/closure lifecycle over the persistent store is not exposed by the desktop plugin."
+      }
+    },
+    {
+      "host": "antigravity",
+      "version": "Antigravity 2.39.0; agy 1.5.27/1.5.28 (version markers disagree)",
+      "os": "Windows",
+      "mode": "plugin+hooks",
+      "capability": "LIMITED",
+      "status": "PARTIAL/PLUGIN_HOOKS_MCP_IDE_VERIFIED_WORKSPACE_MIRROR_VERIFIED",
+      "execution_path": "python -m goalanchor antigravity install/verify",
+      "evidence": "Workspace plugin .agents/plugins/goalanchor validated strict; PreToolUse audit/enforce tested with real agy; goalanchor_preflight SQLite grant consumed once; IDE call_mcp_tool returned goalanchor_capabilities (0.10.3 / 15 gates) and graph_stats (3,873 nodes / 14,192 edges / 140 communities); IDE PreToolUse denied an unapproved run_command; --workspace-root mirrors the plugin/Skill into the outer IDE workspace; hooks remain fail-open, so this is a limited host guard.",
+      "mapped_tests": [
+        "tests/test_antigravity_install.py",
+        "tests/test_antigravity_hook.py",
+        "tests/test_mcp_server.py",
+        "tests/test_host_contract.py"
+      ],
+      "scenario_evidence": {
+        "plugin_validation": "agy plugin validate --strict passed",
+        "hook_audit": "run_command allowed and audit log written",
+        "hook_enforce": "run_command denied without grant; exact grant consumed and command succeeded",
+        "mcp_live": "goal anchor 0.10.3 / 15 gates; Graphify graph_stats 3873/14192/140",
+        "ide": "verified: call_mcp_tool -> goalanchor_capabilities and graph_stats; permission grants persisted as mcp(server/tool)",
+        "hook_enforce_ide": "run_command denied by the IDE PreToolUse hook; audit log written to .goalanchor/antigravity/audit.jsonl",
+        "workspace_mirror": "--workspace-root wrote the outer plugin and Skill; verify --workspace-root returned ok"
       }
     }
   ]

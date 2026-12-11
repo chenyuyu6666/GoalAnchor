@@ -9,9 +9,15 @@ Transport: newline-delimited JSON-RPC 2.0 over stdio, per the MCP spec. Only
 standard library modules are used, because the tool must run inside whatever
 Python a host already ships.
 
-Tools exposed (all read-only, none grants execution permission):
+Tools exposed:
   goalanchor_gate          validate a PLAN/VERIFY/EXECUTE/closure/... record
   goalanchor_capabilities  report protocol version, gates and boundaries
+  goalanchor_preflight     validate a complete preflight record and issue
+                           one-time host-consumable grants for exact operations
+
+The MCP server never executes a host tool. ``goalanchor_preflight`` only writes a
+grant that an Antigravity PreToolUse hook can consume; the host remains
+responsible for enforcing it.
 
 Run:
     python -m goalanchor.mcp_server
@@ -75,11 +81,33 @@ def _tool_specs() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "goalanchor_preflight",
+            "description": (
+                "Validate a complete GoalAnchor preflight record (PLAN contract, work items, "
+                "structure review, VERIFY and EXECUTE records, and exact operations). If it "
+                "passes, issue one-time grants for the exact {tool, input} operations. "
+                "Antigravity's PreToolUse hook consumes a grant once; the MCP server never "
+                "executes a host tool. conversation_id/model are optional bindings; when "
+                "omitted, the grant is bound to the exact operation and TTL only."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "conversation_id": {"type": "string"},
+                    "model": {"type": "string"},
+                    "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+                    "record": {"type": "object"},
+                },
+                "required": ["record"],
+            },
+        },
+        {
             "name": "goalanchor_capabilities",
             "description": (
                 "Report the GoalAnchor MCP surface: version, protocol versions, gate list, "
                 "and the honest boundary (deterministic gates only; no model review, "
-                "no tool interception, no execution grant)."
+                "no tool interception, no direct execution; preflight can issue "
+                "host-consumable grants)."
             ),
             "inputSchema": {"type": "object", "properties": {}},
         },
@@ -98,13 +126,50 @@ def _call_tool(name: str, arguments: Any) -> dict[str, Any]:
                 "execution_grant": False,
                 "tool_interception": False,
                 "model_review": False,
+                "preflight_host_grants": True,
                 "note": (
-                    "This server only evaluates records. Blocking an unapproved tool call "
-                    "requires a host-side gate; MCP cannot intercept the host's own tools."
+                    "This server only evaluates records and can issue one-time grants for "
+                    "a host hook to consume. Blocking an unapproved tool call requires a "
+                    "host-side gate; MCP cannot intercept the host's own tools."
                 ),
             },
         }
         return _text_result(json.dumps(payload, ensure_ascii=False, indent=1))
+    if name == "goalanchor_preflight":
+        from ._antigravity.grants import issue
+        from .pi_desktop import evaluate_preflight
+
+        conversation_id = args.get("conversation_id", "")
+        if not isinstance(conversation_id, str):
+            raise ValueError("conversation_id must be a string when provided")
+        model = args.get("model", "")
+        if not isinstance(model, str):
+            raise ValueError("model must be a string when provided")
+        ttl = args.get("ttl_seconds", 600)
+        if not isinstance(ttl, int) or isinstance(ttl, bool) or not 1 <= ttl <= 3600:
+            raise ValueError("ttl_seconds must be an integer in 1..3600")
+        record = args.get("record")
+        if not isinstance(record, dict):
+            raise ValueError("record must be an object")
+        result = evaluate_preflight(record)
+        if not result.get("passed"):
+            return _text_result(
+                json.dumps(
+                    {"passed": False, "plan": result["plan"], "verify": result["verify"],
+                     "execute": result["execute"]},
+                    ensure_ascii=False,
+                    indent=1,
+                ),
+                is_error=True,
+            )
+        issued = issue(conversation_id, model, result["operations"], ttl_seconds=ttl)
+        return _text_result(
+            json.dumps(
+                {"passed": True, "grants": issued, "operations": result["operations"]},
+                ensure_ascii=False,
+                indent=1,
+            )
+        )
     if name == "goalanchor_gate":
         phase = args.get("phase")
         if not isinstance(phase, str):

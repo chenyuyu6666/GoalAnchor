@@ -11,7 +11,7 @@ from .core import ContractValidationError
 from .workflow_protocol import canonical, shape, strict_loads, text
 
 PROTOCOL = "goalanchor.workflow.v1"
-_HOSTS = {"codex", "claude", "dsh", "zcode", "pi-desktop"}
+_HOSTS = {"codex", "claude", "dsh", "zcode", "pi-desktop", "antigravity"}
 
 
 def validate_host_binding(raw: str) -> str:
@@ -46,9 +46,14 @@ def decode_envelope(raw: str) -> tuple[str, dict[str, Any]]:
 def capabilities(host: str, *, mode: str = "skill-only") -> dict[str, Any]:
     if not isinstance(host, str) or host not in _HOSTS:
         raise ContractValidationError("Unsupported host")
-    if mode not in ("skill-only", "mcp-only", "app-server"):
+    if mode not in ("skill-only", "mcp-only", "app-server", "hooks"):
         raise ContractValidationError("Unsupported host mode")
-    enforcement = "ADVISORY" if mode != "app-server" else "LIMITED" if host == "codex" else "UNAVAILABLE"
+    if mode == "app-server":
+        enforcement = "LIMITED" if host == "codex" else "UNAVAILABLE"
+    elif mode == "hooks":
+        enforcement = "LIMITED" if host == "antigravity" else "ADVISORY"
+    else:
+        enforcement = "ADVISORY"
     return {"host": host, "mode": mode, "protocol": PROTOCOL, "core_contract": "SUPPORTED",
             "native_enforcement": enforcement,
             "question_fallback": "trusted-controller-text",

@@ -14,7 +14,7 @@ def test_wire_version_and_unknown_semantics_fail_closed():
             decode_envelope(raw)
 
 
-@pytest.mark.parametrize("host", ["codex", "claude", "dsh", "zcode", "pi-desktop"])
+@pytest.mark.parametrize("host", ["codex", "claude", "dsh", "zcode", "pi-desktop", "antigravity"])
 def test_same_governance_and_honest_host_fallback(host):
     assert decision(host, has_baseline=True, has_evidence=True, review_passed=True,
                     authorized=False, execution_supported=True) == "WAIT_AUTHORIZATION"
@@ -34,3 +34,4 @@ def test_t47_skill_only_never_inherits_app_server_enforcement():
     assert capabilities("codex")["native_enforcement"] == "ADVISORY"
     assert capabilities("codex", mode="app-server")["native_enforcement"] == "LIMITED"
     assert capabilities("dsh", mode="app-server")["native_enforcement"] == "UNAVAILABLE"
+    assert capabilities("antigravity", mode="hooks")["native_enforcement"] == "LIMITED"

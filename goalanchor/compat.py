@@ -50,6 +50,18 @@ HOSTS: dict[str, HostSpec] = {
         project_dir=(".agents", "skills"),
         notes="Shared Agent Skills-compatible root",
     ),
+    # Antigravity uses the shared .agents/skills workspace root, but its
+    # global root is ~/.gemini/config/skills -- not Gemini CLI's ~/.gemini/skills.
+    "antigravity": HostSpec(
+        name="antigravity",
+        user_env=None,
+        user_dir=str(Path(".gemini") / "config"),
+        project_dir=(".agents", "skills"),
+        notes=(
+            "Antigravity global skills root (~/.gemini/config/skills) or workspace "
+            ".agents/skills root; the IDE also accepts legacy ~/.gemini/antigravity/skills"
+        ),
+    ),
     "claude": HostSpec(
         name="claude",
         user_env=None,
@@ -322,6 +334,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("workflow", help="signed durable workflow, inspection, recovery and safe local demo")
+    subparsers.add_parser(
+        "antigravity",
+        help="install/verify GoalAnchor + Graphify in Google Antigravity",
+    )
     for command in ("install", "check"):
         sub = subparsers.add_parser(command)
         sub.add_argument("--target", required=True, choices=sorted(HOSTS))
@@ -955,6 +971,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .workflow_cli import main as workflow_main
 
         return workflow_main(arguments[1:])
+    if arguments and arguments[0] == "antigravity":
+        from ._antigravity.cli import main as antigravity_main
+
+        return antigravity_main(arguments[1:])
     args = _parser().parse_args(arguments)
     try:
         if args.command == "gate":

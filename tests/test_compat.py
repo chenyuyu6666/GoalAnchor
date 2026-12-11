@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ def test_supported_hosts_have_explicit_project_and_user_mapping() -> None:
     assert {
         "codex",
         "agents",
+        "antigravity",
         "claude",
         "dsh",
         "cursor",
@@ -54,6 +56,7 @@ def test_user_destinations_use_host_environment_overrides(tmp_path: Path) -> Non
     )
     cursor = resolve_destination("cursor", scope="user", home=home, environ={})
     gemini = resolve_destination("gemini", scope="user", home=home, environ={})
+    antigravity = resolve_destination("antigravity", scope="user", home=home, environ={})
     opencode = resolve_destination("opencode", scope="user", home=home, environ={})
     pi = resolve_destination("pi", scope="user", home=home, environ={})
 
@@ -62,6 +65,7 @@ def test_user_destinations_use_host_environment_overrides(tmp_path: Path) -> Non
     assert dsh == tmp_path / "dsh-home" / "skills" / SKILL_ID
     assert cursor == home / ".cursor" / "skills" / SKILL_ID
     assert gemini == home / ".gemini" / "skills" / SKILL_ID
+    assert antigravity == home / ".gemini" / "config" / "skills" / SKILL_ID
     assert opencode == home / ".config" / "opencode" / "skills" / SKILL_ID
     assert pi == home / ".pi" / "agent" / "skills" / SKILL_ID
 
@@ -101,6 +105,9 @@ def test_project_destinations_are_host_specific(tmp_path: Path) -> None:
     assert resolve_destination("gemini", scope="project", project_root=project) == (
         project / ".gemini" / "skills" / SKILL_ID
     )
+    assert resolve_destination("antigravity", scope="project", project_root=project) == (
+        project / ".agents" / "skills" / SKILL_ID
+    )
     assert resolve_destination("opencode", scope="project", project_root=project) == (
         project / ".opencode" / "skills" / SKILL_ID
     )
@@ -124,6 +131,18 @@ def test_custom_destination_is_explicit_and_no_shell_is_required(tmp_path: Path)
     assert zcode == tmp_path / "zcode-skills" / SKILL_ID
     with pytest.raises(ValueError, match="zcode host"):
         resolve_destination("zcode", scope="user", home=tmp_path)
+
+
+def test_antigravity_mcp_example_uses_the_documented_stdio_shape() -> None:
+    example = ROOT / "examples" / "mcp" / "antigravity.mcp.json"
+    payload = json.loads(example.read_text(encoding="utf-8"))
+    server = payload["mcpServers"]["goalanchor"]
+    assert server["command"] == "python"
+    assert server["args"] == ["-m", "goalanchor.mcp_server"]
+    assert server["env"] == {}
+    # Antigravity selects stdio through ``command``; a ``type`` field is not
+    # part of its documented local-server schema.
+    assert "type" not in server
 
 
 def test_source_skill_has_portable_minimum_metadata() -> None:

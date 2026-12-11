@@ -57,7 +57,7 @@ GoalAnchor provides a Skill, a Python library, a CLI, and a PI-Desktop plugin. I
 | Native hosts | 58/58 `NOT_RUN` (PI-Desktop also has native Guard-loop and closure-gate evidence; see the host matrix) |
 
 - `StrictWorkflow` now covers the offline core chain for review, authorization questions, one-time grants, restricted execution, UNKNOWN/reconcile, observations, and closure. Native hosts remain classified by evidence as `NOT_RUN`, `LIMITED`, `ADVISORY`, or `UNAVAILABLE`; host acceptance, efficiency governance, and the remaining P2b–P7 delivery work are incomplete. See [CHANGELOG](CHANGELOG.md) for release history.
-- The current source also provides `python -m goalanchor.mcp_server`, a stdio/NDJSON JSON-RPC server that exposes read-only deterministic gates and capability lookup. This MCP surface does not grant authority, perform model review, or intercept host tools; native loading by hosts such as ZCode still requires separate acceptance. See [`examples/mcp/`](examples/mcp/README.md).
+- The current source also provides `python -m goalanchor.mcp_server`, a stdio/NDJSON JSON-RPC server that exposes deterministic gates, capability lookup, and `goalanchor_preflight`. Preflight only issues one-time operation grants for a host hook to consume; it never executes or intercepts host tools and does not perform model review. The Antigravity workspace plugin/hook is the only currently tested consumer. Native loading by hosts such as ZCode still requires separate acceptance. See [`examples/mcp/`](examples/mcp/README.md).
 
 ## Requirements
 
@@ -117,7 +117,7 @@ Install into the current project:
 goalanchor install --target claude --scope project --project-root .
 ```
 
-After installation, create or refresh a host session and ask the Agent to review a formed plan, change, or conclusion. Valid targets are `agents`, `claude`, `codex`, `cursor`, `custom`, `dsh`, `gemini`, `opencode`, `pi`, and `zcode`; a Skill install target only controls where files are placed and does not imply built-in dispatch. See [Supported applications](#supported-applications) for each application's purpose, integration, and role.
+After installation, create or refresh a host session and ask the Agent to review a formed plan, change, or conclusion. Valid targets are `agents`, `antigravity`, `claude`, `codex`, `cursor`, `custom`, `dsh`, `gemini`, `opencode`, `pi`, and `zcode`; a Skill install target only controls where files are placed and does not imply built-in dispatch. See [Supported applications](#supported-applications) for each application's purpose, integration, and role.
 
 ### Install the PI-Desktop plugin
 
@@ -388,12 +388,15 @@ These applications can install and use the Skill but have no built-in dispatcher
 | Application | Purpose | Integration | Role | Support level |
 |---|---|---|---|---|
 | **Cursor** | AI code editor | `--target cursor` (user `~/.cursor`, project `.cursor/skills`) | Skill host; review execution needs a custom command or JSON-over-stdio bridge | Skill only |
+| **Antigravity** | Google agent-first IDE / CLI | `python -m goalanchor antigravity install --scope project --with-graphify --hooks enforce`; writes the Skill, workspace plugin, hooks, and GoalAnchor/Graphify MCP | Skill host + plugin hooks + MCP; `PreToolUse` can require a one-time `goalanchor_preflight` grant; rules/MCP remain protocol layers | Skill + plugin hooks + MCP (not a security sandbox) |
 | **Pi CLI** | Pi terminal Agent | `--target pi` (user `~/.pi/agent`, project `.pi/skills`) | Skill host; no built-in dispatch | Skill only |
 | **DeepSeek Harness (DSH)** | DeepSeek Agent harness | `--target dsh` (`DSH_HOME` or `~/.dsh`; project `.dsh/skills`) | Skill host; review execution needs a custom bridge | Skill only |
 | **Zcode** | Zcode Agent environment | `--target zcode --destination <skill root>`; native discovery is host-configured, so the root is mandatory | Skill host; custom dispatch integration | Skill only (explicit directory) |
 | **Agent Skills directory** | Shared root compatible with the Agent Skills convention | `--target agents` (user `~/.agents`, project `.agents/skills`) | Shared file location; dispatch comes from whichever host reads it | File placement only |
 
 **Pi CLI and PI-Desktop are different products**: the former is a terminal Agent installed with `--target pi`; the latter is a desktop application that requires a separate plugin build.
+
+**Antigravity and Gemini CLI use different global Skill roots**: Antigravity uses `~/.gemini/config/skills`, while Gemini CLI uses `~/.gemini/skills`; both use `.agents/skills` at project scope. `--target antigravity` writes only to the former and does not modify Gemini CLI's directory.
 
 ### 3. Desktop plugin: PI-Desktop
 
