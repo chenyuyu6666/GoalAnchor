@@ -2,7 +2,7 @@
 
 The root MIT license applies to GoalAnchor-authored code, documentation, and the project-maintained `skills/deeply` and `skills/goalanchor`. It does not replace the licenses of bundled third-party material.
 
-The `skills/graphify/` snapshot is from Graphify v0.9.45 under Apache-2.0; its upstream `NOTICE` says earlier MIT-licensed contributions remain available under MIT, so both `NOTICE` and `LICENSE-MIT` are retained. The six Codex system-skill snapshots in `skills/.system/` are under Apache-2.0. Full license texts are retained in the respective directories. Upstream repositories, pinned commits, local differences, and maintenance notes are recorded in [UPSTREAM_SOURCES.md](UPSTREAM_SOURCES.md).
+The `skills/graphify/` snapshot is from Graphify v0.9.129 under Apache-2.0; its upstream `NOTICE` says earlier MIT-licensed contributions remain available under MIT, so both `NOTICE` and `LICENSE-MIT` are retained. The six Codex system-skill snapshots in `skills/.system/` are under Apache-2.0. Full license texts are retained in the respective directories. Upstream repositories, pinned commits, local differences, and maintenance notes are recorded in [UPSTREAM_SOURCES.md](UPSTREAM_SOURCES.md).
 
 | Snapshot | License text |
 |---|---|

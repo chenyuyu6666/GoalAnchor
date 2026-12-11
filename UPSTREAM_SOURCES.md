@@ -8,9 +8,9 @@ The imported system snapshots differ from the public reference commits below; th
 
 ## Graphify skill snapshot
 
-`skills/graphify/` is based on [Graphify v0.9.45](https://github.com/Graphify-Labs/graphify/tree/v0.9.45), tag commit [`0738af3`](https://github.com/Graphify-Labs/graphify/commit/0738af373af9cf5c95f862cc5f3327fd96b4ea23), also identified as package version `graphifyy 0.9.45` in the local `.graphify_version` file. It is licensed under Apache-2.0. The upstream `LICENSE`, `LICENSE-MIT`, and `NOTICE` are retained in `skills/graphify/` because the NOTICE identifies earlier MIT-licensed contributions.
+`skills/graphify/` is based on [Graphify v0.9.129](https://github.com/Graphify-Labs/graphify/tree/v0.9.129), tag commit [`10e7522`](https://github.com/Graphify-Labs/graphify/commit/10e7522ede1b4ddd1421bdc6c710988dfe9bc35a), also identified as package version `graphifyy 0.9.129` in the local `.graphify_version` file. It is licensed under Apache-2.0. The upstream `LICENSE`, `LICENSE-MIT`, and `NOTICE` are retained in `skills/graphify/` because the NOTICE identifies earlier MIT-licensed contributions.
 
-The eight local files in `skills/graphify/references/` match the upstream Codex reference files at this tag. The local `SKILL.md` contains a Codex-specific adaptation in the semantic-extraction dispatch instructions: it uses Codex's `spawn_agent`/`wait_agent` flow instead of the generic Agent tool. The root MIT license does not apply to this snapshot.
+The eight local files in `skills/graphify/references/` match the upstream Codex reference files at this tag. The local `SKILL.md` is the upstream `skill-codex.md` variant plus a two-line GoalAnchor provenance notice; that variant uses Codex's `spawn_agent`/`wait_agent` flow instead of the generic Agent tool. The root MIT license does not apply to this snapshot.
 
 ## Snapshot inventory
 
