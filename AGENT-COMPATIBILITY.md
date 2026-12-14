@@ -69,6 +69,7 @@ GoalAnchor 负责角色绑定、Reviewer 并行、Arbiter 汇总、Meta Reviewer
 | Zcode | 宿主配置的 Skill 根目录；安装时必须显式提供 `--destination` | 宿主配置的 `.zcode/skills` |
 | Cursor | `~/.cursor/skills` | `.cursor/skills` |
 | Gemini CLI | `~/.gemini/skills` | `.gemini/skills` |
+| Antigravity | `~/.gemini/config/skills` | `.agents/skills` |
 | OpenCode | `~/.config/opencode/skills` | `.opencode/skills` |
 | Pi | `~/.pi/agent/skills` | `.pi/skills` |
 | Agent Skills 通用根 | `~/.agents/skills` | `.agents/skills` |
@@ -92,6 +93,7 @@ python -m goalanchor install --target claude --scope project --project-root . --
 python -m goalanchor install --target dsh --scope project --project-root . --source skills/goalanchor
 python -m goalanchor install --target cursor --scope project --project-root . --source skills/goalanchor
 python -m goalanchor install --target gemini --scope project --project-root . --source skills/goalanchor
+python -m goalanchor install --target antigravity --scope project --project-root . --source skills/goalanchor
 python -m goalanchor install --target opencode --scope project --project-root . --source skills/goalanchor
 python -m goalanchor install --target pi --scope project --project-root . --source skills/goalanchor
 ```
@@ -175,6 +177,112 @@ Strict question、approval、reconcile 和 closure 强制能力仍需独立验�
 当前源码另有零依赖的 `python -m goalanchor.mcp_server`，通过 MCP 暴露只读 gate 和能力
 查询；它不授权、不做模型审核、也不拦截宿主工具。ZCode 的 MCP 注册样例已存在，但宿主
 实际加载尚未验证。
+
+### Antigravity
+
+Antigravity 的 Skill 规范与 GoalAnchor 的 `SKILL.md` 兼容，目录由宿主固定发现：
+
+- 工作区：`<workspace-root>/.agents/skills/goalanchor/`
+- 全局：`~/.gemini/config/skills/goalanchor/`
+- IDE 还兼容 legacy `~/.gemini/antigravity/skills/`；CLI 另有
+  `~/.gemini/antigravity-cli/skills/` 和 `~/.gemini/skills/`
+
+**原生安装（Skill + plugin hooks + MCP，推荐）**：
+
+```text
+python -m goalanchor antigravity install --scope project --with-graphify --hooks enforce
+python -m goalanchor antigravity verify --live
+```
+
+安装器写入：
+
+- Skill：沿用 `install --target antigravity` 的 user/project 路径。
+- 工作区 plugin：`.agents/plugins/goalanchor/`，包含 `plugin.json`、`hooks.json`、
+  `rules/AGENTS.md`、`mcp_config.json` 和 `scripts/`。
+- Graphify：调用 `graphify antigravity install` 获取全局 Skill，并由 GoalAnchor
+  安装器补齐 Graphify MCP、SessionStart/PreInvocation hooks；Graphify 自带的
+  `~/.gemini/antigravity/mcp_config.json` 提示是旧路径，不采用。
+- 权限模式：`--hooks audit|enforce|off`；`enforce` 才会 deny 未授权的变更类工具。
+- **外层工作区**：如果 IDE 打开的是外层目录（如 `D:\Project\GoalAnchor`），
+  而 Git/Python 仓库在子目录（如 `Project\GoalAnchor`），使用
+  `--workspace-root` 让安装器同时写外层：
+
+  ```text
+  python -m goalanchor antigravity install --scope project --workspace-root D:\Project\GoalAnchor --with-graphify --hooks enforce
+  python -m goalanchor antigravity verify --workspace-root D:\Project\GoalAnchor
+  ```
+
+  安装器会把 plugin 镜像到外层 `.agents/plugins/goalanchor/`，并把 Skill 写到
+  外层 `.agents/skills/goalanchor/`；镜像原地覆盖，避免运行中的 MCP server
+  锁定目录。不传 `--workspace-root` 时只写代码仓库。
+
+MCP：Antigravity 2.39 只从以下位置读取 `mcpServers`：
+
+- 全局：`~/.gemini/config/mcp_config.json`
+- plugin：`<plugin-root>/mcp_config.json`（工作区 `.agents/plugins/goalanchor/` 或
+  全局 `~/.gemini/config/plugins/goalanchor/`）
+
+**没有**项目根 `.agents/mcp_config.json`；旧的 README/样例若写到该路径是错误
+的。`examples/mcp/antigravity.mcp.json` 只保留为全局手工注册样例；原生安装优先
+使用 plugin，避免全局配置绑定仓库绝对路径。`agy mcp list` 只列全局配置，不列
+workspace plugin 的 server；验证 plugin 要在 `agy` 会话里看 server 分组，或看
+`~/.gemini/antigravity*/mcp/` 的 schema cache。
+
+Antigravity 2.39 把 plugin/global MCP 工具以 **lazy tools** 暴露：系统提示的
+`<mcp_servers>` 段落列出 server 和工具名，但工具不会直接成为函数名。模型必须调用
+内置的 `call_mcp_tool`：
+
+```json
+{"ServerName": "goalanchor_graphify", "ToolName": "graph_stats", "Arguments": {}}
+```
+
+GoalAnchor 的 server 是 `goalanchor_goalanchor`。插件规则和 Graphify 的
+`PreInvocation` 提醒都写明了这个调用形状；看不到直接的 `graph_stats` 工具不等于
+MCP 未加载。首次 MCP 调用会触发宿主权限确认：resource 为
+`mcp / <server>/<tool>`（例如 `mcp / goalanchor_graphify/graph_stats`），
+trigger 为 `TYPE_DEFAULT_FALLBACK`；这是 Antigravity 的权限层，不是 plugin 安装
+失败。选择 Allow（或 Always allow）后即可继续；Antigravity 会把授权持久化为
+`mcp(server/tool)`（本机实测为 `mcp(goalanchor_goalanchor/goalanchor_capabilities)`
+与 `mcp(goalanchor_graphify/graph_stats)`），后续同类调用不再重复询问。当前会话的
+`GetMcpServerStates` 会显示两个 server 为 `MCP_SERVER_STATUS_READY`，并列出各自
+的工具。
+
+2026-12-11 IDE 实测：`call_mcp_tool` 调用 `goalanchor_capabilities` 返回
+`0.10.3 / 15 gates`；调用 `graph_stats` 返回 `3,873 nodes / 14,192 edges /
+140 communities`，`EXTRACTED 89% / INFERRED 11% / AMBIGUOUS 0%`，commit
+`5d1f406`（matches HEAD）。两条结果均来自 MCP，不是本地 `GRAPH_REPORT.md`
+回退。同一轮 IDE 验收还验证了 `enforce` 的 `PreToolUse`：直接 `run_command` 被
+deny，审计写入 `.goalanchor/antigravity/audit.jsonl`；只读 `call_mcp_tool` 不受
+影响。
+
+Hooks：Antigravity 支持 `SessionStart`、`PreToolUse`、`PostToolUse`、
+`PreInvocation`、`PostInvocation`、`Stop`。GoalAnchor 的 `PreToolUse` 在
+`enforce` 模式下要求先通过 `goalanchor_preflight` 取得精确 operation 的一次性
+grant；只读工具直接放行。Antigravity 的 user/workspace hooks 在执行错误时
+**fail open**，因此这是“可执行但非安全沙箱”的宿主层门控，不能替代不可绕过的
+安全边界。`--hooks audit` 只记录不拦截，适合首次安装或排障。
+
+Skill 预算：Antigravity 的 customization budget 约 20,000 tokens，与 subagents、
+workflows 和 MCP tools 共享；GoalAnchor 的 `SKILL.md` 约 15 KB，插件本身不再
+重复打包 Skill，避免双重占用。
+
+`agy` 安装后可能不在当前 shell 的 PATH；先运行一次 `agy install`，或在自定义
+`platforms.<name>.argv` 中使用绝对路径。在 Git Bash 中测试 `/goalanchor` 时要
+注意 MSYS 路径转换：`/goalanchor` 会被改写成 `D:/.../goalanchor`；请改用
+PowerShell，或设置 `MSYS_NO_PATHCONV=1`。
+
+边界：Skill、rules 与 MCP 都是协议/提示层；只有 hooks 能在宿主执行前 deny。
+Antigravity 的原生子 Agent 可用于多角色审核（`python -m goalanchor review-prompt ...`
+渲染提示词后交给宿主拉起，再用 `gate --phase review-cycle` 校验）。`agy` CLI
+有无头模式，可作为自定义 `platforms.<name>.argv` 的审核执行器；其 `-p` 通过
+argv 接收提示词，长上下文需要自行桥接，因此 GoalAnchor 暂不把 Antigravity
+列为内置 stdin 调度平台。
+
+官方目录、MCP、hooks 与 plugin 规范见 `~/.gemini/antigravity/builtin/skills/agy-customizations/docs/`
+以及 [Antigravity skills](https://antigravity.google/docs/skills/)、
+[Antigravity MCP](https://antigravity.google/docs/mcp)、
+[Antigravity hooks](https://antigravity.google/docs/hooks/)、
+[Antigravity plugins](https://antigravity.google/docs/plugins)。
 
 ### 其他 Agent
 

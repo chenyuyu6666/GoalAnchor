@@ -8,7 +8,7 @@
 |---|---|---|---|
 | `goalanchor/` | 4 | 项目维护 | 产品 Skill：`SKILL.md`、`agents/openai.yaml`、`references/agent-runtime.md`、`references/pi-desktop.md`。它是 `goalanchor/_skill/` 包内副本的单一来源。 |
 | `deeply/` | 1 | 项目维护 | 深度阅读/分析类 Skill。 |
-| `graphify/` | 13 | 上游快照 | 基于 Graphify v0.9.45（Apache-2.0），保留 `LICENSE`、`LICENSE-MIT`、`NOTICE`。 |
+| `graphify/` | 13 | 上游快照 | 基于 Graphify v0.9.129（Apache-2.0），保留 `LICENSE`、`LICENSE-MIT`、`NOTICE`。 |
 | `.system/` | 65 | 上游快照 | 六个 Codex 系统 Skill：imagegen、openai-docs、plugin-creator、review-agent、skill-creator、skill-installer。Apache-2.0，逐目录保留许可证。 |
 
 第三方来源、固定提交和本地改动记录见仓库根 [UPSTREAM_SOURCES.md](../UPSTREAM_SOURCES.md)。

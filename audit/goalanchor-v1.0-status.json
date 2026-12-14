@@ -1,6 +1,6 @@
 {
   "schema": "goalanchor.v1.0-status/v1",
-  "updated_at": "2026-11-19",
+  "updated_at": "2026-12-11",
   "baseline": {
     "version": "0.10.3",
     "commit": "d91ace80c995ef4d2ce92af4b6a042b0e735da41",
@@ -137,6 +137,28 @@
         "Host review-cycle gate"
       ],
       "evidence": "audit/pi-desktop-runtime-20261114.json"
+    },
+    "antigravity": {
+      "status": "PARTIAL/PLUGIN_HOOKS_MCP_IDE_VERIFIED_WORKSPACE_MIRROR_VERIFIED",
+      "installed_version": "Antigravity 2.39.0; agy 1.5.27/1.5.28 (version markers disagree)",
+      "capability": "LIMITED",
+      "verified": [
+        "Workspace plugin .agents/plugins/goalanchor validated with agy plugin validate --strict",
+        "PreToolUse audit allowed run_command and wrote .goalanchor/antigravity/audit.jsonl",
+        "PreToolUse enforce denied an unapproved run_command; an exact one-time SQLite grant was consumed once and the command ran",
+        "CLI MCP servers goalanchor_goalanchor (0.10.3 / 15 gates) and goalanchor_graphify (3,873 nodes / 14,192 edges / 140 communities) were called",
+        "IDE call_mcp_tool returned goalanchor_capabilities (0.10.3 / 15 gates) and graph_stats (3,873 nodes / 14,192 edges / 140 communities)",
+        "Antigravity persisted the MCP permission grants as mcp(goalanchor_goalanchor/goalanchor_capabilities) and mcp(goalanchor_graphify/graph_stats)",
+        "GoalAnchor/Graphify MCP migrated from global mcp_config.json to the workspace plugin",
+        "IDE PreToolUse denied an unapproved run_command and wrote .goalanchor/antigravity/audit.jsonl",
+        "--workspace-root mirrored the plugin and Skill into the outer IDE workspace; verify covers both roots"
+      ],
+      "not_verified": [
+        "IDE calls for the remaining MCP tools (gate/preflight/query_graph/get_node/etc.) have not each been exercised",
+        "Long-running hook behavior under IDE and all Antigravity tool-name variants",
+        "A hard security boundary: user/workspace hooks fail open on hook execution errors"
+      ],
+      "evidence": "audit/antigravity-20261211.json"
     }
   },
   "remaining": [

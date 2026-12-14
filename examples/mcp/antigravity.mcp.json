@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "goalanchor": {
+      "command": "python",
+      "args": ["-m", "goalanchor.mcp_server"],
+      "env": {}
+    }
+  }
+}

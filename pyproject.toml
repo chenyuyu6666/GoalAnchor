@@ -51,6 +51,8 @@ goalanchor = [
     "_pi_desktop/*.json",
     "_pi_desktop/*.md",
     "_pi_desktop/examples/*.json",
+    "_antigravity/plugin/plugin.json",
+    "_antigravity/plugin/rules/*.md",
 ]
 
 [tool.pytest.ini_options]

@@ -57,7 +57,7 @@ GoalAnchor 提供 Skill、Python 库、命令行工具和 PI-Desktop 插件。�
 | 原生宿主 | 58/58 `NOT_RUN`（PI-Desktop 的 Guard 运行时闭环与 closure gate 已获原生证据，见宿主矩阵） |
 
 - `StrictWorkflow` 的离线核心链已覆盖审核、授权问题、一次性 grant、受限执行、UNKNOWN/reconcile、观察和关闭；原生宿主仍按证据记录 `NOT_RUN`、`LIMITED`、`ADVISORY` 或 `UNAVAILABLE`。宿主验收、效率治理和完整 P2b–P7 交付仍未完成。版本历史见 [CHANGELOG](CHANGELOG.md)。
-- 当前源码还提供 `python -m goalanchor.mcp_server`：通过 stdio/NDJSON JSON-RPC 暴露只读的确定性 gate 与能力查询。该 MCP 面不授权、不做模型审核、不拦截宿主工具；ZCode 等宿主的原生加载仍需单独验收。注册样例见 [`examples/mcp/`](examples/mcp/README.md)。
+- 当前源码还提供 `python -m goalanchor.mcp_server`：通过 stdio/NDJSON JSON-RPC 暴露确定性 gate、能力查询与 `goalanchor_preflight`。preflight 只签发宿主 hook 可消费的一次性 operation grant，不直接执行、不拦截宿主工具、不做模型审核；Antigravity 的 workspace plugin/hook 是唯一当前实测的消费方。ZCode 等宿主的原生加载仍需单独验收。注册样例见 [`examples/mcp/`](examples/mcp/README.md)。
 
 ## 运行环境
 
@@ -117,7 +117,7 @@ goalanchor install --target codex --scope user
 goalanchor install --target claude --scope project --project-root .
 ```
 
-安装后新建或刷新宿主会话，再让 Agent 使用 GoalAnchor 检查已形成的计划、改动或结论。可选目标为 `agents`、`claude`、`codex`、`cursor`、`custom`、`dsh`、`gemini`、`opencode`、`pi`、`zcode`；Skill 安装目标只表示文件放置方式，不代表该宿主具备内置 Agent 调度。各应用的用途、接入方式与角色见[支持的应用](#支持的应用)。
+安装后新建或刷新宿主会话，再让 Agent 使用 GoalAnchor 检查已形成的计划、改动或结论。可选目标为 `agents`、`antigravity`、`claude`、`codex`、`cursor`、`custom`、`dsh`、`gemini`、`opencode`、`pi`、`zcode`；Skill 安装目标只表示文件放置方式，不代表该宿主具备内置 Agent 调度。各应用的用途、接入方式与角色见[支持的应用](#支持的应用)。
 
 ### 安装 PI-Desktop 插件
 
@@ -383,12 +383,15 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 | 应用 | 用途 | 接入方式 | 在方案中的角色 | 支持级别 |
 |---|---|---|---|---|
 | **Cursor** | AI 代码编辑器 | `--target cursor`（用户 `~/.cursor`，项目 `.cursor/skills`） | Skill 宿主；审核执行需自定义命令或 JSON-over-stdio 桥接 | 仅 Skill |
+| **Antigravity** | Google 的 Agent-first IDE / CLI | `python -m goalanchor antigravity install --scope project --with-graphify --hooks enforce`；自动写 Skill、workspace plugin、hooks、GoalAnchor/Graphify MCP | Skill 宿主 + plugin hooks + MCP；`PreToolUse` 可要求 `goalanchor_preflight` 一次性授权；规则/MCP 仍是协议层 | Skill + plugin hooks + MCP（非安全沙箱） |
 | **Pi CLI** | Pi 的终端 Agent | `--target pi`（用户 `~/.pi/agent`，项目 `.pi/skills`） | Skill 宿主；无内置调度 | 仅 Skill |
 | **DeepSeek Harness (DSH)** | DeepSeek 的 Agent harness | `--target dsh`（`DSH_HOME` 或 `~/.dsh`；项目 `.dsh/skills`） | Skill 宿主；审核执行需自定义桥接 | 仅 Skill |
 | **Zcode** | Zcode Agent 环境 | `--target zcode --destination <Skill 根目录>`；原生发现路径由宿主配置，必须显式指定 | Skill 宿主；调度需自定义接入 | 仅 Skill（需显式目录） |
 | **Agent Skills 通用目录** | 兼容 Agent Skills 规范的共享落盘位置 | `--target agents`（用户 `~/.agents`，项目 `.agents/skills`） | 通用文件位置；Agent 调度由使用它的宿主提供 | 仅文件放置 |
 
 **Pi CLI 与 PI-Desktop 是两个不同产品**：前者是终端 Agent，用 `--target pi` 安装 Skill；后者是桌面应用，必须构建独立插件。
+
+**Antigravity 与 Gemini CLI 的 Skill 根目录不同**：Antigravity 全局使用 `~/.gemini/config/skills`，Gemini CLI 使用 `~/.gemini/skills`；项目级都使用 `.agents/skills`。`--target antigravity` 只会写入前者，不会修改 Gemini CLI 的目录。
 
 ### 三、桌面插件：PI-Desktop
 

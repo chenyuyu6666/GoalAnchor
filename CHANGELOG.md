@@ -10,8 +10,31 @@
 
 ### Added
 
-- 零依赖 stdio MCP server：通过 NDJSON JSON-RPC 暴露 `goalanchor_gate` 与
-  `goalanchor_capabilities` 两个只读工具，附带通用与 ZCode 注册样例；新增 9 项单元测试。
+- 零依赖 stdio MCP server：通过 NDJSON JSON-RPC 暴露 `goalanchor_gate`、
+  `goalanchor_preflight` 与 `goalanchor_capabilities`；preflight 只签发宿主 hook
+  可消费的一次性 operation grant，不执行宿主工具。附带通用与 ZCode 注册样例。
+- Antigravity 接入：新增 `--target antigravity`（全局 `~/.gemini/config/skills`、
+  工作区 `.agents/skills`）及只读 MCP 注册样例 `examples/mcp/antigravity.mcp.json`。
+  `agy` 无头模式暂作为自定义 `platforms.<name>.argv` 建议，不列为内置 stdin 调度平台。
+- Antigravity 原生适配：新增 `python -m goalanchor antigravity install|verify|uninstall`。
+  安装器写 workspace plugin（`.agents/plugins/goalanchor/`）、hooks、rules、
+  GoalAnchor/Graphify `mcp_config.json`，并调用 `graphify antigravity install` 后
+  校正 Graphify 的旧 MCP 路径；支持 `--scope project|user`、`--hooks audit|enforce|off`、
+  `--migrate-global`、`--dry-run`。新增 `goalanchor_preflight` MCP 工具与跨进程
+  SQLite 一次性 grant；Antigravity `PreToolUse` 在 enforce 模式下按精确 operation
+  消费 grant，只读工具放行。Antigravity user/workspace hooks 出错时 fail open，
+  因此这是宿主层门控而非安全沙箱。
+- Antigravity 外层工作区：`install|verify|uninstall` 新增 `--workspace-root`。当 IDE
+  打开外层目录、Git/Python 仓库在子目录时，安装器会把 plugin 镜像到外层
+  `.agents/plugins/goalanchor/` 并安装外层 Skill；镜像原地覆盖，避免运行中的 MCP
+  server 锁定目录。`verify --workspace-root` 同时校验代码仓库与外层两份 plugin。
+- Antigravity lazy MCP：2.39 将 MCP 工具作为 Lazy tools 暴露，plugin rule 与
+  Graphify `PreInvocation` 提醒改为 `call_mcp_tool` 的精确 ServerName/ToolName
+  调用；IDE 内 `goalanchor_capabilities`、`graph_stats` 与 `PreToolUse` deny 均已
+  实测。
+- Graphify 上游快照从 v0.9.45 升级到 v0.9.129（commit `10e7522`）：同步
+  `skill-codex.md` 与 6 个变更的 references，保留 License/NOTICE 和 GoalAnchor
+  来源说明；`graphifyy` CLI 同步升级到 0.9.129。`graphify-out/` 未重建。
 - ZCode 免插件权限面探针：区分 CLI/app-server 无执行钩子、桌面宿主内部审批门与标准 MCP
   路线；不把模型输出的工具文本记为真实执行。
 - Claude Code 2.1.322、DSH 0.2.2-rc.1 与 ZCode 协议层的真实宿主证据归档。

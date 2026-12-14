@@ -11,11 +11,13 @@ broke three times (per-turn runtime rebuild, composer slash routing, palette
 | Tool | Purpose |
 |---|---|
 | `goalanchor_gate` | Validate one record with one gate (`plan`, `verify`, `execute`, `plan-change`, `evidence`, `conclusion`, `experiment`, `design`, `artifact`, `artifact-file`, `provenance`, `closure`, `review`, `review-cycle`, `graphify`) |
+| `goalanchor_preflight` | Validate a complete preflight record and, if it passes, issue one-time grants for its exact `{tool, input}` operations |
 | `goalanchor_capabilities` | Report version, protocol versions, gate list and the honest boundary |
 
-Both are read-only. **Neither grants execution permission, reviews with a model,
-nor intercepts host tools.** A gate PASS means the record satisfies that gate's
-rules and nothing more.
+`goalanchor_gate` and `goalanchor_capabilities` are read-only.
+`goalanchor_preflight` writes only a host-consumable grant; it does not execute
+the operation. **No MCP tool intercepts host tools or performs model review.**
+A gate PASS means the record satisfies that gate's rules and nothing more.
 
 ## Transport
 
@@ -53,6 +55,58 @@ into that file:
 
 ZCode also honours `<workspace>/.agents/mcp.json` when the project config declares
 no MCP servers, using the `mcpServers` shape below.
+
+### Antigravity (global or plugin)
+
+Antigravity 2.39 reads MCP servers from `~/.gemini/config/mcp_config.json`
+(global) or from a plugin's `mcp_config.json`
+(`.agents/plugins/<name>/` or `~/.gemini/config/plugins/<name>/`). There is no
+documented project-root `.agents/mcp_config.json`.
+
+For a native install, use the repository installer instead of copying JSON by
+hand:
+
+```text
+python -m goalanchor antigravity install --scope project --with-graphify --hooks enforce
+python -m goalanchor antigravity verify --live
+```
+
+If the IDE opens an outer workspace while the Git/Python repository lives in a
+nested directory, add `--workspace-root` so the plugin and Skill are mirrored
+into the IDE workspace as well:
+
+```text
+python -m goalanchor antigravity install --scope project --workspace-root D:\Project\GoalAnchor --with-graphify --hooks enforce
+python -m goalanchor antigravity verify --workspace-root D:\Project\GoalAnchor --live
+```
+
+The installer writes the plugin `mcp_config.json`, hooks, rules and the
+GoalAnchor/Graphify servers, and validates the plugin with
+`agy plugin validate --strict`. The workspace mirror is updated in place so a
+running MCP server's locked plugin directory does not block the install.
+`agy mcp list` only shows the global config; workspace-plugin servers appear in
+an `agy` session and in the host's MCP schema cache.
+
+If you only want a global manual registration, copy
+[antigravity.mcp.json](antigravity.mcp.json) into
+`~/.gemini/config/mcp_config.json`, or merge its `mcpServers` block:
+
+```json
+{
+  "mcpServers": {
+    "goalanchor": {
+      "command": "python",
+      "args": ["-m", "goalanchor.mcp_server"],
+      "env": {}
+    }
+  }
+}
+```
+
+Antigravity's local-server schema uses `command`, `args`, `env`; `command`
+selects stdio, so this example intentionally omits a `type` field. Use an
+absolute interpreter path when Antigravity does not inherit your PATH. The
+native installer prefers the plugin path and uses the venv interpreter.
 
 ### Any MCP host (generic)
 
