@@ -393,6 +393,8 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 
 **Antigravity 与 Gemini CLI 的 Skill 根目录不同**：Antigravity 全局使用 `~/.gemini/config/skills`，Gemini CLI 使用 `~/.gemini/skills`；项目级都使用 `.agents/skills`。`--target antigravity` 只会写入前者，不会修改 Gemini CLI 的目录。
 
+**外层 IDE 工作区**：如果 IDE 打开的是外层目录、而 Git/Python 仓库在子目录，安装命令加 `--workspace-root <外层目录>`；安装器会同时写外层 `.agents/plugins/goalanchor/` 与 `.agents/skills/goalanchor/`，`verify` 也要带同样的参数。
+
 ### 三、桌面插件：PI-Desktop
 
 | 项目 | 说明 |

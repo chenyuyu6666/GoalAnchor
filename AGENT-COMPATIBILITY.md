@@ -203,13 +203,13 @@ python -m goalanchor antigravity verify --live
   安装器补齐 Graphify MCP、SessionStart/PreInvocation hooks；Graphify 自带的
   `~/.gemini/antigravity/mcp_config.json` 提示是旧路径，不采用。
 - 权限模式：`--hooks audit|enforce|off`；`enforce` 才会 deny 未授权的变更类工具。
-- **外层工作区**：如果 IDE 打开的是外层目录（如 `D:\Project\GoalAnchor`），
-  而 Git/Python 仓库在子目录（如 `Project\GoalAnchor`），使用
+- **外层工作区**：如果 IDE 打开的是外层目录（`<workspace>`），
+  而 Git/Python 仓库在子目录（如 `<workspace>\Project\GoalAnchor`），使用
   `--workspace-root` 让安装器同时写外层：
 
   ```text
-  python -m goalanchor antigravity install --scope project --workspace-root D:\Project\GoalAnchor --with-graphify --hooks enforce
-  python -m goalanchor antigravity verify --workspace-root D:\Project\GoalAnchor
+  python -m goalanchor antigravity install --scope project --workspace-root <workspace> --with-graphify --hooks enforce
+  python -m goalanchor antigravity verify --workspace-root <workspace>
   ```
 
   安装器会把 plugin 镜像到外层 `.agents/plugins/goalanchor/`，并把 Skill 写到

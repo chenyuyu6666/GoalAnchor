@@ -6,7 +6,7 @@
 ## [未发布]
 
 以下内容属于 `v0.10.3` 之后、尚未进入新版本的维护线，不会出现在已发布
-`v0.10.3` 的 wheel/sdist 中。MCP 与探针已在 `master`；本次文档一致性修正尚在工作树。
+`v0.10.3` 的 wheel/sdist 中。相关改动已通过 PR #59 合入 `master`（GitHub `f2518a2`；Gitee `1253b0c`）；PR 使用 squash 合并，未重写历史。
 
 ### Added
 

@@ -24,12 +24,12 @@
     ],
     "global_mcp_config_after_migration": [],
     "note": "Global mcp_config.json was empty after --migrate-global; the workspace plugin is the source of both servers.",
-    "workspace_root": "D:\\Project\\GoalAnchor",
-    "workspace_plugin": "D:\\Project\\GoalAnchor\\.agents\\plugins\\goalanchor",
-    "workspace_skill": "D:\\Project\\GoalAnchor\\.agents\\skills\\goalanchor",
+    "workspace_root": "<workspace>",
+    "workspace_plugin": "<workspace>/.agents/plugins/goalanchor",
+    "workspace_skill": "<workspace>/.agents/skills/goalanchor",
     "workspace_plugin_validation_strict": true,
     "workspace_mirror": "In-place copytree update; removing the directory fails on Windows while the running MCP server uses it as cwd.",
-    "workspace_command": "python -m goalanchor antigravity install --scope project --workspace-root D:\\Project\\GoalAnchor --with-graphify --hooks enforce"
+    "workspace_command": "python -m goalanchor antigravity install --scope project --workspace-root <workspace> --with-graphify --hooks enforce"
   },
   "mcp": {
     "goalanchor": {
@@ -83,14 +83,14 @@
   },
   "ide": {
     "status": "IDE_MCP_TOOL_CALL_VERIFIED / MCP_RETURN_VERIFIED / IDE_HOOK_DENY_VERIFIED / WORKSPACE_MIRROR_VERIFIED",
-    "workspace_root": "file:///d:/Project/GoalAnchor",
+    "workspace_root": "file:///<workspace>",
     "language_server": {
       "version": "2.39.0",
       "pid": 66312
     },
     "get_all_plugins": {
       "plugin": "goalanchor",
-      "path": "file:///d:/Project/GoalAnchor/.agents/plugins/goalanchor",
+      "path": "file:///<workspace>/.agents/plugins/goalanchor",
       "rules": 1,
       "hooks_json_bytes": 794,
       "mcp_servers": [
@@ -175,5 +175,43 @@
       "Windows project install may copy the bash skill variant",
       "legacy .agents/workflows surface is deprecated by Antigravity"
     ]
+  },
+  "delivery": {
+    "pr": {
+      "number": 59,
+      "url": "https://github.com/chenyuyu6666/GoalAnchor/pull/59",
+      "state": "merged",
+      "merge_method": "squash",
+      "merge_commit": "f2518a2",
+      "checks": {
+        "passing": 16,
+        "failing": 0,
+        "pending": 0
+      }
+    },
+    "local": {
+      "master": "f2518a2",
+      "branches": 1,
+      "version_tags": 20,
+      "non_version_tags": 0
+    },
+    "github": {
+      "master": "f2518a2",
+      "branches": 1,
+      "version_tags": 20,
+      "non_version_tags": 0
+    },
+    "gitee": {
+      "master": "1253b0c",
+      "branches": 1,
+      "version_tags": 20,
+      "non_version_tags": 0
+    },
+    "notes": [
+      "PR #59 was merged with squash; f2518a2 has a single parent. This differs from the repository merge-commit topology, but the content is complete and history was not rewritten.",
+      "Gitee master 1253b0c has identical content to f2518a2 (git diff empty) but a different history: the original three commits plus the local merge commit.",
+      "All non-version tags were removed at the user request; the deleted archive/history tag SHAs are recorded in the task record."
+    ],
+    "docs_update": "README.md, README.en.md, CHANGELOG.md and this audit file were updated after delivery; machine-specific workspace paths in this file are written as <workspace>."
   }
 }

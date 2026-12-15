@@ -398,6 +398,8 @@ These applications can install and use the Skill but have no built-in dispatcher
 
 **Antigravity and Gemini CLI use different global Skill roots**: Antigravity uses `~/.gemini/config/skills`, while Gemini CLI uses `~/.gemini/skills`; both use `.agents/skills` at project scope. `--target antigravity` writes only to the former and does not modify Gemini CLI's directory.
 
+**Outer IDE workspace**: if the IDE opens an outer directory while the Git/Python repository lives in a subdirectory, add `--workspace-root <outer-directory>`; the installer mirrors the plugin to the outer `.agents/plugins/goalanchor/` and installs the Skill under `.agents/skills/goalanchor/`. Pass the same flag to `verify`.
+
 ### 3. Desktop plugin: PI-Desktop
 
 | Item | Description |
