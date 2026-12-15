@@ -54,7 +54,7 @@
       "method": "warning",
       "params": {
         "threadId": "01a1744c-36d6-7201-84d2-57d0a9f37b4a",
-        "message": "Under-development features enabled: local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in C:\\Users\\chen\\.codex\\config.toml."
+        "message": "Under-development features enabled: local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in %USERPROFILE%\\.codex\\config.toml."
       }
     },
     {

@@ -5,7 +5,7 @@
   "question": "Can GoalAnchor enforce tool gating on ZCode without installing a host plugin?",
   "host": {
     "name": "ZCode Desktop",
-    "version": "3.16.3 desktop; embedded CLI bundle at D:\\AIWorkspace\\Tools\\ZCode\\resources\\glm\\zcode.cjs (15.7 MB)",
+    "version": "3.16.3 desktop; embedded CLI bundle at <tools>\\ZCode\\resources\\glm\\zcode.cjs (15.7 MB)",
     "os": "Windows"
   },
   "experiment_1_app_server_permission_callback": {

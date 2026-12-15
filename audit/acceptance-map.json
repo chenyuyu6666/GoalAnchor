@@ -1,6 +1,6 @@
 {
   "draft": false,
-  "spec": "D:\\Project\\GoalAnchor\\Doc\\02_开发规格\\GoalAnchor-可信基础与跨平台交互协议规格-v0.1.md",
+  "spec": "<workspace>\\Doc\\02_开发规格\\GoalAnchor-可信基础与跨平台交互协议规格-v0.1.md",
   "status_rule": "Core PASS means mapped executable tests exercise exact scenario at the declared controlled layer. PARTIAL remains NOT_RUN for full scenario even when nearby mapped tests pass. Native status is independent.",
   "cases": [
     {

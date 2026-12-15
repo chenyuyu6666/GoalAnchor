@@ -5,7 +5,7 @@
   "host": {
     "name": "Claude Code",
     "version": "2.1.322",
-    "executable": "C:\\Users\\chen\\AppData\\Roaming\\npm\\claude.cmd",
+    "executable": "%USERPROFILE%\\AppData\\Roaming\\npm\\claude.cmd",
     "model": "auto/deepseek-v4.1-flash",
     "gateway": "Magpie local gateway (127.0.0.1:3425); ~/.config/magpie/applied.json records claude -> auto/deepseek-v4.1-flash[1m] applied 2026-11-12",
     "note": "'Claude' here means the Claude Code client. The model family served through the gateway is not Anthropic; the earlier '402 Insufficient Balance' record was stale."

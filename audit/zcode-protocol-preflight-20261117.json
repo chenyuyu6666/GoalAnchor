@@ -38,9 +38,9 @@
   },
   "elapsed_seconds": 7.063,
   "evidence_boundary": "Native transport observation only; no authorization or review proof issued.",
-  "cli_path": "D:\\AIWorkspace\\Tools\\ZCode\\resources\\glm\\zcode.cjs",
+  "cli_path": "<tools>\\ZCode\\resources\\glm\\zcode.cjs",
   "cli_sha256": "dd70b11e996ad9eae4ea607d387349b4ae73ac0e7ccdef1e635b90753ce24e5a",
   "provider_config_passed": true,
   "event_projection_path": "Doc/03_验证与测试/2026-11-17_ZCode协议复验/raw/zcode-protocol-preflight-20261117.events.jsonl",
-  "event_projection_path_note": "Workspace-root-relative (workspace root D:\\Project\\GoalAnchor). The raw event stream lives in the Doc evidence center and is not shipped inside the repository."
+  "event_projection_path_note": "Workspace-root-relative (workspace root <workspace>). The raw event stream lives in the Doc evidence center and is not shipped inside the repository."
 }

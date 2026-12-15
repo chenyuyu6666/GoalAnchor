@@ -93,7 +93,7 @@
       "method": "warning",
       "params": {
         "threadId": "01a1e969-b42a-7ea3-a35f-e1214a610d2a",
-        "message": "Under-development features enabled: async_compaction, local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in C:\\Users\\chen\\.codex\\config.toml."
+        "message": "Under-development features enabled: async_compaction, local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in %USERPROFILE%\\.codex\\config.toml."
       }
     },
     {
@@ -285,8 +285,8 @@
           "id": "exec-f1c6fe5b-5aef-4d7a-882f-4e6f3594c344",
           "pluginId": null,
           "scriptPath": null,
-          "command": "\"C:\\\\Program Files\\\\WindowsApps\\\\OpenAI.CodexPrimaryRuntime.v26-1112-737-0_26.1112.737.0_x64__3k8sg7r9htsxt\\\\dependencies\\\\native\\\\powershell\\\\pwsh.exe\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
-          "cwd": "C:\\Users\\chen\\AppData\\Local\\Temp\\goalanchor-codex-smoke-7x5zwu8x\\workspace",
+          "command": "\"<pwsh>\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
+          "cwd": "%TEMP%\\goalanchor-codex-smoke-7x5zwu8x\\workspace",
           "processId": null,
           "source": "agent",
           "status": "inProgress",
@@ -317,8 +317,8 @@
         "startedAtMs": 1794917402116,
         "environmentId": "local",
         "reason": "Approve the requested approval callback test?",
-        "command": "\"C:\\\\Program Files\\\\WindowsApps\\\\OpenAI.CodexPrimaryRuntime.v26-1112-737-0_26.1112.737.0_x64__3k8sg7r9htsxt\\\\dependencies\\\\native\\\\powershell\\\\pwsh.exe\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
-        "cwd": "C:\\Users\\chen\\AppData\\Local\\Temp\\goalanchor-codex-smoke-7x5zwu8x\\workspace",
+        "command": "\"<pwsh>\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
+        "cwd": "%TEMP%\\goalanchor-codex-smoke-7x5zwu8x\\workspace",
         "commandActions": [
           {
             "type": "unknown",

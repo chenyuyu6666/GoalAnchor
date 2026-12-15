@@ -15,7 +15,7 @@
 
 - 本目录内的相对路径以**仓库根**为基准（如 `audit/zcode-protocol-final-20261025.json`）。
 - 指向工作区文档中心的路径以**工作区根**为基准，写作 `<workspace>/Doc/03_验证与测试/2026-10-25_ZCode协议验收/raw/...`；这类路径只在工作区检出时可用。
-- 入库证据不得写入机器专属绝对路径（用户名目录、本机盘符路径等）；新增或更新的证据统一使用 `<workspace>`、`<repo>`、`%USERPROFILE%` 等占位符。历史证据中已有的本机路径属于当时快照，不再改写。
+- 入库证据不得写入机器专属绝对路径（用户名目录、本机盘符路径等）；新增或更新的证据统一使用 `<workspace>`、`<repo>`、`%USERPROFILE%` 等占位符。2026-12-15 已将历史审计 JSON 与 `delivery/v0.8.0/release-manifest.json` 中的本机路径统一脱敏；`audit/claude-host-workflow-audit-20261116.json` 因签名覆盖 `cwd` 保留原始路径，避免破坏签名有效性。
 
 ## 引用规则
 

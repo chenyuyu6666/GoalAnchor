@@ -14,7 +14,7 @@
   "installed_version": "0.10.0",
   "install_method": "host Extensions page -> uninstall 0.9.3 -> install build/goalanchor-0.10.0.piplug",
   "install_artifact": {
-   "path": "D:\\Project\\GoalAnchor\\Project\\GoalAnchor\\build\\goalanchor-0.10.0.piplug",
+   "path": "<repo>\\build\\goalanchor-0.10.0.piplug",
    "size_bytes": 940724,
    "sha256": "0dca073535d11f520fea7609bdd608c248a5ed5b1ecee02c3eda5803d53bd14e"
   },

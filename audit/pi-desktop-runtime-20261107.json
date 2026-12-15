@@ -3,10 +3,10 @@
   "observed_at": "2026-11-07",
   "host": "pi-desktop",
   "installation": {
-    "path": "D:\\AIWorkspace\\Tools\\PI-Desktop\\PI-Desktop.exe",
+    "path": "<tools>\\PI-Desktop\\PI-Desktop.exe",
     "ui_version": "0.21.0",
     "previous_file_product_version": "0.20.1.0",
-    "skill_path": "C:\\Users\\chen\\.pi\\agent\\skills\\goalanchor"
+    "skill_path": "%USERPROFILE%\\.pi\\agent\\skills\\goalanchor"
   },
   "runtime": {
     "session": "desktop session with GoalAnchor project open",

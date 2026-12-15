@@ -6,7 +6,7 @@
     "name": "PI-Desktop",
     "ui_version": "0.22.0",
     "file_product_version": "0.22.0.0",
-    "install_path": "D:\\AIWorkspace\\Tools\\PI-Desktop\\PI-Desktop.exe",
+    "install_path": "<tools>\\PI-Desktop\\PI-Desktop.exe",
     "os": "Windows 10.0.26300 x64",
     "session_model": "gpt-6-astra"
   },
@@ -16,7 +16,7 @@
     "installed_version": "0.9.3",
     "install_method": "host Plugins page -> install from local .piplug file, through the host's own dialog and permission review",
     "install_artifact": {
-      "path": "D:\\Project\\GoalAnchor\\Project\\GoalAnchor\\build\\goalanchor.piplug",
+      "path": "<repo>\\build\\goalanchor.piplug",
       "size_bytes": 934975,
       "sha256": "12314f259ae58f290644d0af0a692ac1319e5b6f095dc5e0a1cff658dd6f0384"
     },
@@ -31,8 +31,8 @@
     "permissions_unchanged_from_0_6_0": true,
     "tools_unchanged_from_0_6_0": ["goalanchor_review", "goalanchor_gate"],
     "rollback": {
-      "backup_dir": "C:\\Users\\chen\\.pi-desktop\\plugins\\installed\\local.goalanchor.bak-20261113-165428",
-      "backup_registry": "C:\\Users\\chen\\.pi-desktop\\plugins\\registry.json.bak-20261113-165428",
+      "backup_dir": "%USERPROFILE%\\.pi-desktop\\plugins\\installed\\local.goalanchor.bak-20261113-165428",
+      "backup_registry": "%USERPROFILE%\\.pi-desktop\\plugins\\registry.json.bak-20261113-165428",
       "backup_file_count": 61
     }
   },

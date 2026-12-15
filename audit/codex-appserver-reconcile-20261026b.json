@@ -91,7 +91,7 @@
       "method": "warning",
       "params": {
         "threadId": "01a17644-3a0d-7410-bb48-7624aba415ab",
-        "message": "Under-development features enabled: local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in C:\\Users\\chen\\.codex\\config.toml."
+        "message": "Under-development features enabled: local_thread_store_compression. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in %USERPROFILE%\\.codex\\config.toml."
       }
     },
     {
@@ -320,8 +320,8 @@
           "id": "exec-cfa24f65-06c4-4cba-af4a-acc92bcd4369",
           "pluginId": null,
           "scriptPath": null,
-          "command": "\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
-          "cwd": "C:\\Users\\chen\\AppData\\Local\\Temp\\goalanchor-codex-smoke-if5udl9q\\workspace",
+          "command": "\"<pwsh>\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
+          "cwd": "%TEMP%\\goalanchor-codex-smoke-if5udl9q\\workspace",
           "processId": null,
           "source": "agent",
           "status": "inProgress",
@@ -350,8 +350,8 @@
         "startedAtMs": 1792985550500,
         "environmentId": "local",
         "reason": "May I run the exact approval callback test command you requested?",
-        "command": "\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
-        "cwd": "C:\\Users\\chen\\AppData\\Local\\Temp\\goalanchor-codex-smoke-if5udl9q\\workspace",
+        "command": "\"<pwsh>\" -Command 'Write-Output GOALANCHOR_APPROVAL_TEST'",
+        "cwd": "%TEMP%\\goalanchor-codex-smoke-if5udl9q\\workspace",
         "commandActions": [
           {
             "type": "unknown",
