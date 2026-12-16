@@ -15,7 +15,7 @@ from goalanchor.mcp_server import GATES, LATEST_PROTOCOL, PROTOCOL_VERSIONS, han
 CLOSURE_RECORD = {
     "closure": {
         "requested_level": "Root Fix",
-        "evidence_refs": ["audit/pi-desktop-runtime-20261114.json"],
+        "evidence_refs": ["<workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261114.json"],
         "containment_scope": "PI-Desktop 0.22.0 guard runtime",
         "root_cause_proven": True,
         "fix_change_ref": "PR #38-#42",

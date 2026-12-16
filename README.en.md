@@ -274,7 +274,7 @@ GoalAnchor/
 ├── skills/                   product Skill and third-party Skill snapshots
 ├── scripts/                  validation, regression, benchmark, bundle sync, host checks
 ├── examples/                 offline multi-Agent review example
-├── audit/                    acceptance map and JUnit evidence
+├── audit/                    acceptance map (history evidence in <workspace>/Doc/03_验证与测试/audit/)
 ├── delivery/                 published artifacts (wheel/sdist/checksums/manifest)
 ├── .github/ .workflow/       GitHub Actions / Gitee Go pipelines
 ├── pyproject.toml            package metadata, dependencies, Ruff/Mypy/pytest config

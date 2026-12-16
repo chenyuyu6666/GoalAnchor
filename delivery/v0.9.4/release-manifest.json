@@ -49,7 +49,7 @@
   "public_unauthenticated_download_verified": true,
   "version_type_note": "Labeled PATCH; contains NO product code changes relative to 0.9.3 (goalanchor/ tests/ scripts/ zero-diff) — changes are verification evidence and spec docs. CHANGELOG Notes states this explicitly.",
   "known_defects": [
-    "PI-Desktop 0.22.0: Guard runtime blocking NOT effective — a Bash probe executed unblocked despite Guard enabled (host-confirmed enablement). Root cause open: tool_call hook invocation unproven, or GuardState reset on runtime reload. Evidence: audit/pi-desktop-runtime-20261113.json. PI-Desktop Guard runtime interception must not be claimed available until fixed."
+    "PI-Desktop 0.22.0: Guard runtime blocking NOT effective — a Bash probe executed unblocked despite Guard enabled (host-confirmed enablement). Root cause open: tool_call hook invocation unproven, or GuardState reset on runtime reload. Evidence: <workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261113.json. PI-Desktop Guard runtime interception must not be claimed available until fixed."
   ],
   "gitee_mirror": {
     "repository_url": "https://gitee.com/chen-yuyu6666/goal-anchor.git",
@@ -63,7 +63,7 @@
     "readback_verified": false
   },
   "verification": {
-    "pytest": "PASS_1305_EXIT_0 (174.24s; JUnit evidence audit/full-suite-0.9.4.xml)",
+    "pytest": "PASS_1305_EXIT_0 (174.24s; JUnit evidence <workspace>/Doc/03_验证与测试/audit/full-suite-0.9.4.xml)",
     "ruff": "PASS",
     "mypy": "PASS_42_FILES",
     "skill_bundle": "IN_SYNC",

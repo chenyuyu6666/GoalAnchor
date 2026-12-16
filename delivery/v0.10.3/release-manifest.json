@@ -59,7 +59,7 @@
   "host_evidence": {
     "pi_desktop_guard_loop": "arm -> real confirmation dialog -> approved Bash executed (exitCode 0, stdout GUARD_PROBE_OK, 701ms) -> second attempt re-blocked (session 99f98d1e)",
     "pi_desktop_closure_gate": "positive Root Fix passed=true; negative Product Closure without artifact manifest -> ARTIFACT_MANIFEST_REQUIRED + recommended_level=Build Success",
-    "reference": "audit/pi-desktop-runtime-20261114.json"
+    "reference": "<workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261114.json"
   },
   "known_defects": [
     "Plugin reload or host restart silently resets the guard (module Map cleared); the disappearing per-turn armed notice is the reset signal",

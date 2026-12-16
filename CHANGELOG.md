@@ -65,25 +65,28 @@
 - 新增 v0.10.3 发布资料勘误：插件包实际 SHA-256 为
   `905daa5e…a20353b6a1`，原发布说明中的 `d9653e…` 是错误值；已发布 tag 与 Release
   保持原样，勘误只在 tag 后的维护材料中记录。
+- 历史验收证据迁移：`audit/` 下 37 个宿主/协议 JSON、8 个 JUnit XML 与 `zcode-acceptance-20261025.md`
+  迁至 `<workspace>/Doc/03_验证与测试/audit/`，文档引用已更新；仓库 `audit/` 仅保留 `README.md`、
+  `acceptance-map.json` 与 `contract-mapped-tests.xml`。
 
 ### Verified
 
 - pytest 1,314 passed / 0 failed / 0 skipped（188.491s，
-  `audit/full-suite-0.10.3-post-mcp.xml`）；Ruff、Mypy 43 文件、Skill sync、fixtures
+  `<workspace>/Doc/03_验证与测试/audit/full-suite-0.10.3-post-mcp.xml`）；Ruff、Mypy 43 文件、Skill sync、fixtures
   12/12 与 Node 21/21 通过；PR #53 CI 15/15。
 - 2026-11-19 Efficiency runtime/host-provider/admission 切片：pytest
   `1,428 passed / 0 failed / 0 skipped`（136.685s，
-  `audit/full-suite-efficiency-admission.xml`）；Ruff、Mypy 45 文件与 Skill
+  `<workspace>/Doc/03_验证与测试/audit/full-suite-efficiency-admission.xml`）；Ruff、Mypy 45 文件与 Skill
   sync 通过。
 - Codex App Server 协议在 0.167.2 上复验：smoke 返回 `GOALANCHOR_HOST_OK`；
   accept 场景 `closure=CLOSED` 且无新审批的二次派发 `BLOCKED:ContractValidationError`；
   reconcile 场景 `UNKNOWN → observer reconcile → SUCCEEDED → CLOSED`；四角色真实审核
   （reviewer-1/2、arbiter、meta 全 PASS，四个独立 thread，161,083 tokens）后同样闭合。
-  证据为 `audit/codex-appserver-*-20261117.json`。
+  证据为 `<workspace>/Doc/03_验证与测试/audit/codex-appserver-*-20261117.json`。
 - ZCode app-server 传输层在当前安装版本 3.18.2 / CLI 0.17.1 上复验：有界探针预检
   `PREFLIGHT_VERIFIED`，一次无工具模型回合达到 `turn.completed` / `resultType=success`、
   0 工具调用、2,414 tokens；CLI 二进制 SHA-256 已变更。证据为
-  `audit/zcode-protocol-{preflight,send}-20261117.json`。桌面四角色审核与签名工作流 demo
+  `<workspace>/Doc/03_验证与测试/audit/zcode-protocol-{preflight,send}-20261117.json`。桌面四角色审核与签名工作流 demo
   仍是 3.16.3 / CLI 0.17.0 的证据。
 
 ### Known limitations
@@ -119,7 +122,7 @@
 
 ### Changed
 
-- 状态文档刷新为当前证据：`audit/host-matrix-v1.0.json`（pi-desktop 状态改为 `GUARD_RUNTIME_LOOP_VERIFIED_CLOSURE_GATE_VERIFIED_STRICT_STORE_NOT_EXPOSED`，旧 `GUARD_RUNTIME_BLOCKING_NOT_EFFECTIVE` 探针标为历史并记录根因）、`audit/goalanchor-v1.0-status.json`（host_matrix + remaining + native_host_matrix）、验收矩阵 T9 行。
+- 状态文档刷新为当前证据：`<workspace>/Doc/03_验证与测试/audit/host-matrix-v1.0.json`（pi-desktop 状态改为 `GUARD_RUNTIME_LOOP_VERIFIED_CLOSURE_GATE_VERIFIED_STRICT_STORE_NOT_EXPOSED`，旧 `GUARD_RUNTIME_BLOCKING_NOT_EFFECTIVE` 探针标为历史并记录根因）、`<workspace>/Doc/03_验证与测试/audit/goalanchor-v1.0-status.json`（host_matrix + remaining + native_host_matrix）、验收矩阵 T9 行。
 
 ## [0.10.1] - 2026-11-14
 
@@ -145,7 +148,7 @@
 
 ### Notes
 
-- 评审记录：v1 状态文件 FAIL（模型可植入自批准文件）；v2 模块级设计一轮收敛 WARN（五门槛）；v3 composer 批准两轮（r2 仲裁 PASS + Meta PASS，与 reviewer-1 PASS 一致、推翻 reviewer-2 WARN 的"流程位置"异议——八项要求全部保留为 merge 前验收条件）。桌面实测完整时间线见 `audit/pi-desktop-runtime-20261114.json`（v2_followup.v3_followup）。
+- 评审记录：v1 状态文件 FAIL（模型可植入自批准文件）；v2 模块级设计一轮收敛 WARN（五门槛）；v3 composer 批准两轮（r2 仲裁 PASS + Meta PASS，与 reviewer-1 PASS 一致、推翻 reviewer-2 WARN 的"流程位置"异议——八项要求全部保留为 merge 前验收条件）。桌面实测完整时间线见 `<workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261114.json`（v2_followup.v3_followup）。
 - 插件包：`build/goalanchor-0.10.1.piplug`，SHA-256 `69c13531ffd0a04c31425fe2b8c3fdd21e6aacb2061968f4c3c26fafbeec93ad`。
 
 ## [0.10.0] - 2026-11-14
@@ -167,7 +170,7 @@
 ### Notes
 
 - 实现经过两轮 GoalAnchor 独立评审：v1 状态文件设计被 reviewer-2 FAIL 否决（模型可植入自批准状态文件的信任升级）；v2 模块级设计 2 reviewer + arbiter + meta 一轮收敛 WARN（HIGH 风险），五项实现门槛全部落实并有测试覆盖（Node 15 项：跨工厂调用持久化、会话隔离、缺身份 fail-closed、禁解除、基座系统提示逐字保留、通知文案不宣传不可用的批准路径）。
-- 桌面实测证据与完整时间线见 `audit/pi-desktop-runtime-20261114.json`（v3 schema + v2_followup）；`audit/pi-desktop-runtime-20261113.json` 的 0.9.3 缺陷结论保留为当时事实。
+- 桌面实测证据与完整时间线见 `<workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261114.json`（v3 schema + v2_followup）；`<workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261113.json` 的 0.9.3 缺陷结论保留为当时事实。
 
 ## [0.9.4] - 2026-11-14
 
@@ -184,7 +187,7 @@
 ### Notes
 
 - **本版本无产品代码变更**：`goalanchor/`、`tests/`、`scripts/` 相对 0.9.3 零差异；变更全部为验证证据、审计记录与规范文档。wheel/sdist 内容与 0.9.3 一致（仅版本号不同）。
-- **已知缺陷（如实记录，未修复）**：PI-Desktop 0.22.0 上 Guard 启用成功后，运行时拦截未生效——Bash 探针在无批准的情况下正常执行（`tool.log` `tool.execution.completed`）。根因候选：tool_call 钩子未被调用、GuardState 被运行时重载重置、事件形状异常被静默 revoke。证据见 `audit/pi-desktop-runtime-20261113.json`。在该缺陷修复前，PI-Desktop 的 Guard 运行时拦截不能宣称可用。
+- **已知缺陷（如实记录，未修复）**：PI-Desktop 0.22.0 上 Guard 启用成功后，运行时拦截未生效——Bash 探针在无批准的情况下正常执行（`tool.log` `tool.execution.completed`）。根因候选：tool_call 钩子未被调用、GuardState 被运行时重载重置、事件形状异常被静默 revoke。证据见 `<workspace>/Doc/03_验证与测试/audit/pi-desktop-runtime-20261113.json`。在该缺陷修复前，PI-Desktop 的 Guard 运行时拦截不能宣称可用。
 - 原生宿主状态不变：Codex 深层闭环已验证；PI-Desktop 审核/启用已验证、执行闭环未完成；ZCode/Claude/DSH 未闭合。
 - Gitee 镜像 refs 已同步；Gitee Release 页面未创建（需 access token）。
 

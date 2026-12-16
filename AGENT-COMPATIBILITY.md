@@ -166,7 +166,7 @@ Provider、模型和该模型支持的 reasoning level；Provider 配置只按�
 
 2026-10-25 本机记录：桌面 GLM-5.3-Flash 完成短句测试和四角色缺证据拒绝测试；
 App Server 的 Coding Plan `ark-code-latest/low` 完成一次关联终态、零工具调用的真实测试。
-详见 `audit/zcode-desktop-review-20261025.json` 与 `audit/zcode-protocol-plan-state-20261025.json`。
+详见 `<workspace>/Doc/03_验证与测试/audit/zcode-desktop-review-20261025.json` 与 `<workspace>/Doc/03_验证与测试/audit/zcode-protocol-plan-state-20261025.json`。
 
 `scripts/zcode_goalanchor_bridge.py` 目前是实验性的 legacy/advisory 适配器。
 它拒绝 Strict 输入、错误 envelope、多段 JSON 和不明确的终态；0.17.0 的 one-shot

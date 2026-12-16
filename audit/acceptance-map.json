@@ -1249,8 +1249,8 @@
   },
   "remaining_gaps": [],
   "v1_0_phase_reference": {
-    "note": "The 58 cases above reflect their own recorded run against the v0.1 spec. Phase-level status for the GoalAnchor v1.0 plan (P0-P7) is tracked authoritatively in audit/goalanchor-v1.0-status.json.",
-    "status_matrix": "audit/goalanchor-v1.0-status.json",
-    "host_matrix": "audit/host-matrix-v1.0.json"
+    "note": "The 58 cases above reflect their own recorded run against the v0.1 spec. Phase-level status for the GoalAnchor v1.0 plan (P0-P7) is tracked authoritatively in <workspace>/Doc/03_验证与测试/audit/goalanchor-v1.0-status.json.",
+    "status_matrix": "<workspace>/Doc/03_验证与测试/audit/goalanchor-v1.0-status.json",
+    "host_matrix": "<workspace>/Doc/03_验证与测试/audit/host-matrix-v1.0.json"
   }
 }
