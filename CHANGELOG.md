@@ -68,6 +68,9 @@
 - 历史验收证据迁移：`audit/` 下 37 个宿主/协议 JSON、8 个 JUnit XML 与 `zcode-acceptance-20261025.md`
   迁至 `<workspace>/Doc/03_验证与测试/audit/`，文档引用已更新；仓库 `audit/` 仅保留 `README.md`、
   `acceptance-map.json` 与 `contract-mapped-tests.xml`。
+- 发布包移出 Git：`delivery/` 下 10 个 wheel/tar.gz 改为仅通过 GitHub Release 分发，仓库保留
+  `release-manifest.json`、`SHA256SUMS.txt`、发布说明与 README；`.gitignore` 忽略
+  `delivery/*/*.whl` 与 `delivery/*/*.tar.gz`，CONTRIBUTING 与各版本交付 README 同步更新。
 - Antigravity 安装器新增 `--graphify-out <dir>`：Graphify MCP 指向该目录的 `graph.json`，
   graphify hook 写入 `GRAPHIFY_OUT`；省略时依次读取 `GRAPHIFY_OUT` 环境变量、已安装 plugin
   配置，最后回退到仓库 `graphify-out/`。本工作区工程图谱迁至

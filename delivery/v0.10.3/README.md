@@ -1,6 +1,6 @@
 # v0.10.3 交付目录
 
-本目录是 v0.10.3 的权威交付目录。发行包（wheel/sdist）经独立的 `chore(delivery)` 提交在 Release 后入库；tag 内本目录只包含 README 与发布说明。
+本目录是 v0.10.3 的发布元数据目录（README、发布说明、manifest、SHA256SUMS）；wheel/sdist 发布包在 GitHub Release，不随 Git 分发。
 
 GitHub Release：[v0.10.3](https://github.com/chenyuyu6666/GoalAnchor/releases/tag/v0.10.3)
 

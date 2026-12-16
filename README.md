@@ -270,7 +270,7 @@ GoalAnchor/
 ├── scripts/                  验证、回归、基准、Skill 同步与宿主检查脚本
 ├── examples/                 离线多 Agent 审核示例
 ├── audit/                    验收映射（历史证据在 <workspace>/Doc/03_验证与测试/audit/）
-├── delivery/                 已发布交付物（wheel/sdist/校验和/manifest）
+├── delivery/                 发布元数据（发布包在 GitHub Release，不入库）
 ├── .github/ .workflow/       GitHub Actions / Gitee Go 流水线
 ├── pyproject.toml            包元数据、依赖、Ruff/Mypy/pytest 配置
 ├── MANIFEST.in               sdist 打包清单

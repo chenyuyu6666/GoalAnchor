@@ -275,7 +275,7 @@ GoalAnchor/
 ├── scripts/                  validation, regression, benchmark, bundle sync, host checks
 ├── examples/                 offline multi-Agent review example
 ├── audit/                    acceptance map (history evidence in <workspace>/Doc/03_验证与测试/audit/)
-├── delivery/                 published artifacts (wheel/sdist/checksums/manifest)
+├── delivery/                 release metadata (packages live in GitHub Releases, not Git)
 ├── .github/ .workflow/       GitHub Actions / Gitee Go pipelines
 ├── pyproject.toml            package metadata, dependencies, Ruff/Mypy/pytest config
 ├── MANIFEST.in               sdist packaging manifest
