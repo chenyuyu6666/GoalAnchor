@@ -8,7 +8,8 @@ a tool, which would make a zero-plugin enforcement path possible (the host
 itself gates the call and GoalAnchor decides the answer).
 
 Run:
-    python scripts/zcode_permission_probe.py --output <new json path>
+    python scripts/zcode_permission_probe.py --output <new json path> \
+        --cli <path to resources/glm/zcode.cjs>
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ if __package__ in (None, ""):
 
 from scripts.zcode_protocol_probe import ProbeClient, ProtocolError  # noqa: E402
 
-CLI = Path(r"D:\AIWorkspace\Tools\ZCode\resources\glm\zcode.cjs")
 PROVIDER = "magpie"
 MODEL = "auto/deepseek-v4.1-flash"
 
@@ -53,6 +53,7 @@ class PermissionObservingClient(ProbeClient):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--cli", required=True, type=Path, help="Installed resources/glm/zcode.cjs path")
     parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--timeout", default=120.0, type=float)
@@ -63,7 +64,7 @@ def main() -> int:
 
     from scripts.zcode_protocol_probe import NdjsonTransport
 
-    transport = NdjsonTransport([args.node, str(CLI), "app-server"], cwd=args.workspace.resolve())
+    transport = NdjsonTransport([args.node, str(args.cli), "app-server"], cwd=args.workspace.resolve())
     client = PermissionObservingClient(
         transport,
         workspace=args.workspace.resolve(),

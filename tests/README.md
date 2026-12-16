@@ -23,7 +23,7 @@ JUnit SHA-256 `0EC822…95A46`。复核中新增的 schema 精确性回归要求
 ## 运行
 
 ```powershell
-cd D:\Project\GoalAnchor\Project\GoalAnchor
+cd <repo-root>
 python -m pip install -e .
 python -m pytest -q
 

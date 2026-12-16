@@ -33,5 +33,5 @@
     "not_yet_done": "No MCP server implementation exists in the repository yet, and no ZCode MCP registration has been performed or verified."
   },
   "verdict": "ZCODE_ENFORCEMENT_WITHOUT_PLUGIN_POSSIBLE_VIA_MCP_NOT_YET_BUILT: the CLI/app-server path has no tool execution and therefore no permission callback to hook; the desktop host has a native approval gate but it is internal; the standards-based route is to publish GoalAnchor as an MCP server and let the host call it. The Skill + CLI protocol layer is already verified on this host (PR #48).",
-  "reproduce": "python scripts/zcode_permission_probe.py --output <new json> --workspace <dir> --prompt 'Use the Bash tool to run exactly: echo ZCODE_PERM_PROBE. Then report the output.'"
+  "reproduce": "python scripts/zcode_permission_probe.py --output <new json> --cli <resources/glm/zcode.cjs> --workspace <dir> --prompt 'Use the Bash tool to run exactly: echo ZCODE_PERM_PROBE. Then report the output.'"
 }

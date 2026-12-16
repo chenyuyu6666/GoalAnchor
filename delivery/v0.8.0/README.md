@@ -15,8 +15,8 @@ Project\GoalAnchor\delivery\v0.8.0\
 | `release-notes.md` | 发布说明正文 |
 | `README.md` | 本文件：目录说明与校验方式 |
 
-`release-manifest.json` 中的 `release_notes_file` 保留发布当时的路径
-`D:\Project\GoalAnchor\Delivery\v0.8.0-release-1af37a3\release-notes.md`；
+`release-manifest.json` 中的 `release_notes_file` 以 `<workspace>` 占位符保留发布当时的路径
+`<workspace>\Delivery\v0.8.0-release-1af37a3\release-notes.md`；
 该文件现已迁入本目录，实际位置为 `delivery\v0.8.0\release-notes.md`。
 
 ## 校验
@@ -42,7 +42,7 @@ e98e26fb0b16ed3bb9d061d77f7d3096a0304b73141959811d85ecca70134c0d  sdist
 原 `Delivery\v0.8.0\` 是发布前候选，wheel/sdist 哈希与正式 Release 不同，已移至工作区本地状态目录：
 
 ```text
-D:\Project\GoalAnchor\.workbuddy\archive\delivery-v0.8.0-candidate-2026-10-16\
+<workspace>\.workbuddy\archive\delivery-v0.8.0-candidate-2026-10-16\
 ```
 
 它不参与安装、校验或发布；需要追溯候选构建时再从本地归档读取。
