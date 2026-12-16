@@ -215,6 +215,15 @@ python -m goalanchor antigravity verify --live
   安装器会把 plugin 镜像到外层 `.agents/plugins/goalanchor/`，并把 Skill 写到
   外层 `.agents/skills/goalanchor/`；镜像原地覆盖，避免运行中的 MCP server
   锁定目录。不传 `--workspace-root` 时只写代码仓库。
+- **工程图谱位置**：`--graphify-out <dir>` 同时把 Graphify MCP 指向该目录的
+  `graph.json`，并在 graphify hook 中写入 `GRAPHIFY_OUT`；省略时依次读取
+  `GRAPHIFY_OUT` 环境变量、已安装 plugin 配置，最后才回退到仓库 `graphify-out/`。
+  本工作区的工程图谱位于 `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`：
+
+  ```text
+  python -m goalanchor antigravity install --scope project --workspace-root <workspace> --with-graphify --hooks enforce --graphify-out <workspace>\Doc\GoalAnchor-Knowledge-Graph\graphify-out
+  python -m goalanchor antigravity verify --workspace-root <workspace> --graphify-out <workspace>\Doc\GoalAnchor-Knowledge-Graph\graphify-out
+  ```
 
 MCP：Antigravity 2.39 只从以下位置读取 `mcpServers`：
 

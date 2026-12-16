@@ -32,6 +32,7 @@ from .paths import (
     grants_path,
     graph_json,
     graphify_executable,
+    graphify_out_dir,
     plugin_root,
     project_root,
     python_executable,
@@ -80,29 +81,41 @@ def _launcher(
     grants: Path,
     mode: str,
     enforcement: str,
+    graph_out: Path | None = None,
 ) -> str:
     args = f"--mode {mode}"
     if mode == "gate":
         args += f" --enforcement {enforcement}"
     if _WINDOWS:
+        graph_line = f'set "GRAPHIFY_OUT={graph_out}"\n' if graph_out is not None else ""
         return (
             "@echo off\n"
             "setlocal\n"
             f'set "PYTHONPATH={_pythonpath(project)};%PYTHONPATH%"\n'
             f'set "GOALANCHOR_ANTIGRAVITY_ROOT={project}"\n'
             f'set "GOALANCHOR_ANTIGRAVITY_GRANTS={grants}"\n'
+            f"{graph_line}"
             f'"{python}" -m goalanchor._antigravity.hook {args}\n'
         )
+    graph_line = (
+        f"export GRAPHIFY_OUT={shlex.quote(str(graph_out))}\n" if graph_out is not None else ""
+    )
     return (
         "#!/bin/sh\n"
         f"export PYTHONPATH={shlex.quote(_pythonpath(project))}:\"${{PYTHONPATH:-}}\"\n"
         f"export GOALANCHOR_ANTIGRAVITY_ROOT={shlex.quote(str(project))}\n"
         f"export GOALANCHOR_ANTIGRAVITY_GRANTS={shlex.quote(str(grants))}\n"
+        f"{graph_line}"
         f"exec {shlex.quote(python)} -m goalanchor._antigravity.hook {args}\n"
     )
 
 
-def _mcp_servers(project: Path, *, with_graphify: bool) -> dict[str, dict[str, Any]]:
+def _mcp_servers(
+    project: Path,
+    *,
+    with_graphify: bool,
+    graph_out: Path | None = None,
+) -> dict[str, dict[str, Any]]:
     python = python_executable(project)
     servers: dict[str, dict[str, Any]] = {
         "goalanchor": {
@@ -116,7 +129,7 @@ def _mcp_servers(project: Path, *, with_graphify: bool) -> dict[str, dict[str, A
         }
     }
     if with_graphify:
-        graph = graph_json(project)
+        graph = graph_json(project, override=graph_out)
         servers["graphify"] = {
             "command": uv_executable(),
             "args": [
@@ -187,7 +200,17 @@ def _copy_assets(plugin: Path) -> None:
     write_json(manifest_path, manifest, backup=False)
 
 
-def _run(command: list[str], *, cwd: Path, timeout: int = 300) -> tuple[bool, str]:
+def _run(
+    command: list[str],
+    *,
+    cwd: Path,
+    timeout: int = 300,
+    env: Mapping[str, str] | None = None,
+) -> tuple[bool, str]:
+    run_env = None
+    if env:
+        run_env = os.environ.copy()
+        run_env.update(env)
     try:
         completed = subprocess.run(
             command,
@@ -200,21 +223,58 @@ def _run(command: list[str], *, cwd: Path, timeout: int = 300) -> tuple[bool, st
             errors="replace",
             timeout=timeout,
             check=False,
+            env=run_env,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"{type(exc).__name__}: {exc}"
     return completed.returncode == 0, completed.stdout.strip()
 
 
-def _ensure_graph(project: Path) -> dict[str, Any]:
-    graph = graph_json(project)
+def _configured_graph_json(mcp_config: Path) -> Path | None:
+    """Return the graph.json path already configured for the graphify MCP."""
+
+    if not mcp_config.is_file():
+        return None
+    try:
+        servers = load_json(mcp_config).get("mcpServers")
+    except (OSError, ValueError):
+        return None
+    graphify = servers.get("graphify") if isinstance(servers, Mapping) else None
+    args = graphify.get("args") if isinstance(graphify, Mapping) else None
+    if isinstance(args, list):
+        for item in reversed(args):
+            if isinstance(item, str) and item.endswith("graph.json"):
+                return Path(item)
+    return None
+
+
+def _resolve_graph_out(
+    root: Path,
+    mcp_config: Path,
+    graphify_out: str | Path | None,
+) -> Path:
+    if graphify_out is not None:
+        return graphify_out_dir(root, override=graphify_out)
+    if os.environ.get("GRAPHIFY_OUT", "").strip():
+        return graphify_out_dir(root)
+    configured = _configured_graph_json(mcp_config)
+    if configured is not None:
+        return configured.parent
+    return graphify_out_dir(root)
+
+
+def _ensure_graph(project: Path, *, graph_out: Path | None = None) -> dict[str, Any]:
+    graph_dir = graph_out if graph_out is not None else graphify_out_dir(project)
+    graph = graph_dir / "graph.json"
     if graph.is_file():
         return {"status": "present", "path": str(graph)}
     graphify = graphify_executable()
+    env = {"GRAPHIFY_OUT": str(graph_dir)}
     extract_ok, extract_output = _run(
         [graphify, "extract", ".", "--code-only", "--no-cluster", "--force"],
         cwd=project,
         timeout=300,
+        env=env,
     )
     cluster_ok = False
     cluster_output = ""
@@ -223,6 +283,7 @@ def _ensure_graph(project: Path) -> dict[str, Any]:
             [graphify, "cluster-only", ".", "--no-label"],
             cwd=project,
             timeout=180,
+            env=env,
         )
     return {
         "status": "built" if cluster_ok else "failed",
@@ -233,7 +294,7 @@ def _ensure_graph(project: Path) -> dict[str, Any]:
     }
 
 
-def _install_graphify(project: Path) -> dict[str, Any]:
+def _install_graphify(project: Path, *, graph_out: Path | None = None) -> dict[str, Any]:
     graphify = graphify_executable()
     # Graphify 0.9.129 overwrites hand-edited project rules with its packaged
     # always-on rule. Preserve an existing local rule/workflow; a fresh project
@@ -250,7 +311,7 @@ def _install_graphify(project: Path) -> dict[str, Any]:
         if not path.is_file() or path.read_bytes() != content:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-    graph = _ensure_graph(project)
+    graph = _ensure_graph(project, graph_out=graph_out)
     return {
         "install_ok": installed,
         "install_output": output[-2000:],
@@ -333,6 +394,7 @@ def install(
     hooks: str = "audit",
     migrate_global: bool = False,
     dry_run: bool = False,
+    graphify_out: str | Path | None = None,
 ) -> dict[str, Any]:
     if hooks not in {"audit", "enforce", "off"}:
         raise ValueError("hooks must be audit, enforce, or off")
@@ -344,7 +406,8 @@ def install(
     workspace_plugin = workspace_plugin_root(workspace) if workspace is not None else None
     python = python_executable(root)
     grant_path = grants_path(root)
-    servers = _mcp_servers(root, with_graphify=with_graphify)
+    graph_dir = _resolve_graph_out(root, plugin / "mcp_config.json", graphify_out)
+    servers = _mcp_servers(root, with_graphify=with_graphify, graph_out=graph_dir)
     hook_config = _hooks_config(with_graphify=with_graphify, hooks=hooks)
     plan = {
         "scope": scope,
@@ -355,6 +418,8 @@ def install(
         "servers": sorted(servers),
         "hooks": hooks,
         "with_graphify": with_graphify,
+        "graphify_out": str(graph_dir) if with_graphify else None,
+        "graph_json": str(graph_dir / "graph.json") if with_graphify else None,
         "workspace_root": str(workspace) if workspace is not None else None,
         "workspace_plugin_dir": str(workspace_plugin) if workspace_plugin is not None else None,
         "workspace_mcp_config": (
@@ -395,14 +460,19 @@ def install(
             grants=grant_path,
             mode="graphify",
             enforcement=hooks,
+            graph_out=graph_dir if with_graphify else None,
         ),
     )
     rules = plugin / "rules" / "AGENTS.md"
+    installed_mode = (
+        f"\n\n## Installed mode\n\n- Enforcement: `{hooks}`\n"
+        f"- Graphify: `{'enabled' if with_graphify else 'disabled'}`\n"
+    )
+    if with_graphify:
+        installed_mode += f"- Graphify output: `{graph_dir}`\n"
+    installed_mode += f"- Project: `{root}`\n"
     rules.write_text(
-        rules.read_text(encoding="utf-8")
-        + f"\n\n## Installed mode\n\n- Enforcement: `{hooks}`\n"
-        + f"- Graphify: `{'enabled' if with_graphify else 'disabled'}`\n"
-        + f"- Project: `{root}`\n",
+        rules.read_text(encoding="utf-8") + installed_mode,
         encoding="utf-8",
     )
     validation_ok, validation_output = _run(
@@ -452,7 +522,7 @@ def install(
                 },
                 "skill": workspace_skill,
             }
-    graphify_report = _install_graphify(root) if with_graphify else None
+    graphify_report = _install_graphify(root, graph_out=graph_dir) if with_graphify else None
     migration = _migrate_global(root) if migrate_global else None
     duplicate_global: list[str] = []
     if not migrate_global:
@@ -494,6 +564,7 @@ def verify(
     project: str | Path | None = None,
     workspace_root: str | Path | None = None,
     live: bool = False,
+    graphify_out: str | Path | None = None,
 ) -> dict[str, Any]:
     if scope == "user" and workspace_root is not None:
         raise ValueError("workspace_root is only valid with project scope")
@@ -504,6 +575,8 @@ def verify(
     manifest = plugin / "plugin.json"
     mcp = plugin / "mcp_config.json"
     hooks = plugin / "hooks.json"
+    graph_dir = _resolve_graph_out(root, mcp, graphify_out)
+    graph_path = graph_dir / "graph.json"
     checks: dict[str, Any] = {
         "project_root": str(root),
         "plugin_dir": str(plugin),
@@ -511,7 +584,9 @@ def verify(
         "plugin_manifest": manifest.is_file(),
         "mcp_config": mcp.is_file(),
         "hooks_config": hooks.is_file(),
-        "graph": graph_json(root).is_file(),
+        "graph": graph_path.is_file(),
+        "graphify_out": str(graph_dir),
+        "graph_json": str(graph_path),
         "grants_path": str(grants_path(root)),
         "audit_path": str(audit_path(root)),
         "workspace_root": str(workspace) if workspace is not None else None,

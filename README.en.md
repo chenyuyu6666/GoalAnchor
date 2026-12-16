@@ -293,7 +293,7 @@ GoalAnchor/
 └── README.md / README.en.md  Chinese/English documentation
 ```
 
-`build/`, `.venv/`, caches, `test-results/`, and `graphify-out/` are local generated files, not source structure.
+`build/`, `.venv/`, caches, and `test-results/` are local generated files, not source structure. The Graphify project graph is written to the directory passed via `--graphify-out` (in this workspace, `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`), not under the repository by default.
 
 ## Dependencies and development
 

@@ -76,8 +76,32 @@ def audit_path(root: str | Path | None = None) -> Path:
     return project_root(root) / GRANTS_DIR[0] / GRANTS_DIR[1] / "audit.jsonl"
 
 
-def graph_json(root: str | Path | None = None) -> Path:
-    return project_root(root) / "graphify-out" / "graph.json"
+def graphify_out_dir(
+    root: str | Path | None = None,
+    override: str | Path | None = None,
+) -> Path:
+    """Return the Graphify output directory.
+
+    ``override`` wins, then Graphify's own ``GRAPHIFY_OUT`` environment
+    variable, then ``<repo>/graphify-out``.  Relative values resolve against
+    the project root.
+    """
+
+    base = project_root(root)
+    raw = override if override is not None else os.environ.get("GRAPHIFY_OUT")
+    if raw is not None and str(raw).strip():
+        path = Path(str(raw).strip()).expanduser()
+        if not path.is_absolute():
+            path = base / path
+        return path.resolve()
+    return base / "graphify-out"
+
+
+def graph_json(
+    root: str | Path | None = None,
+    override: str | Path | None = None,
+) -> Path:
+    return graphify_out_dir(root, override) / "graph.json"
 
 
 def python_executable(root: str | Path | None = None) -> str:

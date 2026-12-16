@@ -25,12 +25,18 @@ def _parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--no-graphify", dest="with_graphify", action="store_false")
     install_parser.add_argument("--hooks", choices=("audit", "enforce", "off"), default="audit")
     install_parser.add_argument("--migrate-global", action="store_true")
+    install_parser.add_argument(
+        "--graphify-out",
+        type=Path,
+        help="Graphify output directory (default: GRAPHIFY_OUT env, existing plugin config, or <repo>/graphify-out)",
+    )
     install_parser.add_argument("--dry-run", action="store_true")
     install_parser.add_argument("--json", action="store_true")
     verify_parser = sub.add_parser("verify")
     verify_parser.add_argument("--scope", choices=("project", "user"), default="project")
     verify_parser.add_argument("--project-root", type=Path)
     verify_parser.add_argument("--workspace-root", type=Path)
+    verify_parser.add_argument("--graphify-out", type=Path)
     verify_parser.add_argument("--live", action="store_true")
     verify_parser.add_argument("--json", action="store_true")
     uninstall_parser = sub.add_parser("uninstall")
@@ -53,6 +59,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 hooks=args.hooks,
                 migrate_global=args.migrate_global,
                 dry_run=args.dry_run,
+                graphify_out=args.graphify_out,
             )
         elif args.command == "verify":
             result = verify(
@@ -60,6 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 project=args.project_root,
                 workspace_root=args.workspace_root,
                 live=args.live,
+                graphify_out=args.graphify_out,
             )
         else:
             result = uninstall(

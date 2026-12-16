@@ -288,7 +288,7 @@ GoalAnchor/
 └── README.md / README.en.md  中英文说明
 ```
 
-`build/`、`.venv/`、缓存、`test-results/` 和 `graphify-out/` 是本地生成物，不属于源码结构。
+`build/`、`.venv/`、缓存和 `test-results/` 是本地生成物，不属于源码结构。Graphify 工程图谱通过 `--graphify-out` 指定输出目录（本工作区放在 `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`），默认不在仓库内生成。
 
 ## 依赖与开发
 

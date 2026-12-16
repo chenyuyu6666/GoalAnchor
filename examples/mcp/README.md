@@ -80,7 +80,11 @@ python -m goalanchor antigravity install --scope project --workspace-root <works
 python -m goalanchor antigravity verify --workspace-root <workspace> --live
 ```
 
-Replace `<workspace>` with the outer IDE directory. The installer writes the plugin `mcp_config.json`, hooks, rules and the
+Replace `<workspace>` with the outer IDE directory. To keep the generated graph
+outside the repository, add `--graphify-out <dir>` to `install` (and `verify`);
+the installer points the Graphify MCP server at `<dir>/graph.json` and writes
+`GRAPHIFY_OUT` into the Graphify hook, so `graphify update .` does not create a
+repository-local `graphify-out/`. The installer writes the plugin `mcp_config.json`, hooks, rules and the
 GoalAnchor/Graphify servers, and validates the plugin with
 `agy plugin validate --strict`. The workspace mirror is updated in place so a
 running MCP server's locked plugin directory does not block the install.

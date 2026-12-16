@@ -140,3 +140,96 @@ def test_uninstall_removes_code_and_workspace_plugins(tmp_path: Path) -> None:
     assert result["workspace_removed"] is True
     assert not code_plugin.exists()
     assert not workspace_plugin.exists()
+
+
+def test_graphify_out_override_is_used_by_mcp_and_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GRAPHIFY_OUT", raising=False)
+    graph_dir = tmp_path / "Doc" / "GoalAnchor-Knowledge-Graph" / "graphify-out"
+    servers = antigravity_install._mcp_servers(
+        tmp_path,
+        with_graphify=True,
+        graph_out=graph_dir,
+    )
+    assert servers["graphify"]["args"][-1] == str(graph_dir.resolve() / "graph.json")
+    launcher = antigravity_install._launcher(
+        project=tmp_path,
+        python="python",
+        grants=tmp_path / "grants.sqlite3",
+        mode="graphify",
+        enforcement="audit",
+        graph_out=graph_dir,
+    )
+    assert "GRAPHIFY_OUT" in launcher
+    assert str(graph_dir) in launcher
+
+
+def test_graph_json_honors_graphify_out_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from goalanchor._antigravity.paths import graph_json
+
+    target = tmp_path / "Doc" / "graphify-out"
+    monkeypatch.setenv("GRAPHIFY_OUT", str(target))
+    assert graph_json(tmp_path) == target.resolve() / "graph.json"
+
+
+def test_dry_run_reports_custom_graphify_out(tmp_path: Path) -> None:
+    graph_dir = tmp_path / "Doc" / "GoalAnchor-Knowledge-Graph" / "graphify-out"
+    result = antigravity_install.install(
+        scope="project",
+        project=tmp_path,
+        with_graphify=True,
+        hooks="audit",
+        dry_run=True,
+        graphify_out=graph_dir,
+    )
+    assert result["graphify_out"] == str(graph_dir.resolve())
+    assert result["graph_json"] == str(graph_dir.resolve() / "graph.json")
+    assert not graph_dir.exists()
+
+
+def test_existing_plugin_graph_path_is_preserved_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GRAPHIFY_OUT", raising=False)
+    plugin = tmp_path / ".agents" / "plugins" / "goalanchor"
+    plugin.mkdir(parents=True)
+    graph = tmp_path / "Doc" / "graphify-out" / "graph.json"
+    write_json(
+        plugin / "mcp_config.json",
+        {"mcpServers": {"graphify": {"args": ["-m", "graphify.serve", str(graph)]}}},
+        backup=False,
+    )
+    result = antigravity_install.install(
+        scope="project",
+        project=tmp_path,
+        with_graphify=True,
+        hooks="audit",
+        dry_run=True,
+    )
+    assert result["graphify_out"] == str(graph.parent.resolve())
+
+
+def test_ensure_graph_passes_graphify_out_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph_dir = tmp_path / "Doc" / "graphify-out"
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def fake_run(
+        command: list[str],
+        *,
+        cwd: Path,
+        timeout: int = 300,
+        env: dict[str, str] | None = None,
+    ) -> tuple[bool, str]:
+        calls.append((command, env))
+        graph_dir.mkdir(parents=True, exist_ok=True)
+        (graph_dir / "graph.json").write_text("{}", encoding="utf-8")
+        return True, "ok"
+
+    monkeypatch.setattr(antigravity_install, "_run", fake_run)
+    result = antigravity_install._ensure_graph(tmp_path, graph_out=graph_dir)
+    assert result["status"] == "built"
+    assert result["path"] == str(graph_dir / "graph.json")
+    assert calls[0][1] == {"GRAPHIFY_OUT": str(graph_dir)}
