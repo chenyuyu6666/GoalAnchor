@@ -47,10 +47,11 @@ GoalAnchor 负责角色绑定、Reviewer 并行、Arbiter 汇总、Meta Reviewer
 - 提示词由 GoalAnchor 按角色渲染并注入共享 `ReviewContext` 指纹；平台输出兼容直接
   JSON、信封包装（如 `{"result": "<json 文本>"}`）和正文夹带 JSON 三种形态；`codex exec`
   的提示词回显/转写不会干扰解析（优先取最后一个带结果字段的 JSON）。
-- 2026-11-18 本机当前安装版本为 Claude Code 2.1.322 与 Codex CLI 0.169.0。Claude Code
+- 2026-12-17 本机当前安装版本为 Claude Code 2.1.322 与 Codex CLI 0.177.4。Claude Code
   2.1.322 已完成真实三角色审核，并用真实 `claude -p` 作为 legacy `Workflow` 执行器跑到
-  `CLOSED`；Codex App Server 深层闭环已在 0.167.2 复验，当前 0.169.0 仍需重跑完整闭环。
-  平台偶发失败会以退出码 2 + stderr 详情显式报错，不自动重试。
+  `CLOSED`；Codex App Server 全场景闭环已在 0.177.4 复验（smoke、question、cancel、
+  decline、accept、reconcile、real-review 与 efficiency）。平台偶发失败会以退出码 2 +
+  stderr 详情显式报错，不自动重试。
 - 同一轮 Reviewer 强制绑定不同 profile 并发执行；`LOW/MEDIUM/HIGH/CRITICAL` 分别需要
   1/2/2/3 个 `reviewer` profile——LOW 不再免审（单审可信度不足），非 LOW 风险一律多审。
 - 无头结果附带 `agent_bindings` 审计数组（agent_id → profile → 平台 → 轮次）。
@@ -112,15 +113,19 @@ python -m goalanchor check --target claude --scope project --project-root . --so
 
 `skills/goalanchor/SKILL.md` 可作为 Codex Skill 包安装。`agents/openai.yaml` 是可选的 Codex 界面元数据，其他宿主可以忽略它；规则正文不依赖这个文件。
 在 Codex 中按 `$goalanchor` 调用；不再使用旧的 `$plan-audit`。
-本机 CLI 已在 2026-11-17 升级到 0.167.2，并已用默认模型 `gpt-6.1-sol` 复验 App Server
-协议：smoke、accept（含一次性消费再拦）、reconcile（UNKNOWN→SUCCEEDED→CLOSED）与四角色
-真实审核闭环全部通过。question/cancel/decline 三个场景仍是 0.163.0 证据。宿主 user_agent
-在 2026-11-18 自动更新到 0.169.0；当前 user_agent 为
-`Codex Desktop/0.169.0 ... (goalanchor; 0.10.3)`。0.169.0 的 live efficiency probe 从
-真实 `thread/tokenUsage/updated` 取得 36,217 tokens / 4.281s，并由 provider 返回
-`MEASURED / WITHIN_BUDGET`。但该事件发生在审批请求
+本机 CLI 0.177.4 已用默认（经本地 Magpie 网关路由的）模型 `auto/deepseek-v4.1-flash` 复验
+App Server 全场景：smoke 返回 `GOALANCHOR_HOST_OK`；question 完成签名方向回调；cancel 到达
+`turn_status=interrupted`；decline 正确拒绝审批请求；accept 达到 `closure=CLOSED` 且二次派发
+`BLOCKED:ContractValidationError`；reconcile 完成 `UNKNOWN → SUCCEEDED → CLOSED`；real-review
+四个真实角色（reviewer-1/2、arbiter、meta）全部 PASS，合计 198,008 tokens、四个独立 thread，
+随后闭合并复验一次性消费阻断；efficiency probe 取得 20,475 tokens / 6.859s 并返回
+`MEASURED / WITHIN_BUDGET`。本轮 user_agent 为
+`goalanchor/0.177.4 ... (goalanchor; 0.10.3)`。证据位于
+`<workspace>/Doc/03_验证与测试/audit/codex-appserver-*-20261217.json` 与
+`<workspace>/Doc/03_验证与测试/audit/codex-efficiency-live-20261217.json`；0.167.2（2026-11-17）
+与 0.163.0（2026-10-26）的记录保留为历史证据。`thread/tokenUsage/updated` 发生在审批回调
 之后，不能作为同回合命令执行前的预算测量；需要额外宿主 forecast 时，当前正确结果是
-`UNAVAILABLE` 并 fail closed。
+`UNAVAILABLE` 并 fail closed。原生 UI 与签名 account 溯源仍未验证。
 
 ### Claude Code
 

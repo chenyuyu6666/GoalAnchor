@@ -85,11 +85,16 @@
   `1,428 passed / 0 failed / 0 skipped`（136.685s，
   `<workspace>/Doc/03_验证与测试/audit/full-suite-efficiency-admission.xml`）；Ruff、Mypy 45 文件与 Skill
   sync 通过。
-- Codex App Server 协议在 0.167.2 上复验：smoke 返回 `GOALANCHOR_HOST_OK`；
-  accept 场景 `closure=CLOSED` 且无新审批的二次派发 `BLOCKED:ContractValidationError`；
-  reconcile 场景 `UNKNOWN → observer reconcile → SUCCEEDED → CLOSED`；四角色真实审核
-  （reviewer-1/2、arbiter、meta 全 PASS，四个独立 thread，161,083 tokens）后同样闭合。
-  证据为 `<workspace>/Doc/03_验证与测试/audit/codex-appserver-*-20261117.json`。
+- Codex App Server 全场景在 0.177.4 上复验（默认模型 `auto/deepseek-v4.1-flash`，经本地
+  Magpie 网关）：smoke 返回 `GOALANCHOR_HOST_OK`；question 完成签名方向回调；cancel 到达
+  `interrupted`；decline 正确拒绝审批；accept `closure=CLOSED` 且二次派发
+  `BLOCKED:ContractValidationError`；reconcile `UNKNOWN → SUCCEEDED → CLOSED`；四角色真实审核
+  （reviewer-1/2、arbiter、meta 全 PASS，四个独立 thread，198,008 tokens）后闭合；
+  efficiency 取得 20,475 tokens / 6.859s 并返回 `MEASURED / WITHIN_BUDGET`。此前
+  0.167.2 / 0.163.0 的复验保留为历史证据。证据为
+  `<workspace>/Doc/03_验证与测试/audit/codex-appserver-*-20261117.json`、
+  `<workspace>/Doc/03_验证与测试/audit/codex-appserver-*-20261217.json` 与
+  `<workspace>/Doc/03_验证与测试/audit/codex-efficiency-live-20261217.json`。
 - ZCode app-server 传输层在当前安装版本 3.18.2 / CLI 0.17.1 上复验：有界探针预检
   `PREFLIGHT_VERIFIED`，一次无工具模型回合达到 `turn.completed` / `resultType=success`、
   0 工具调用、2,414 tokens；CLI 二进制 SHA-256 已变更。证据为
@@ -100,8 +105,9 @@
 
 - MCP server 尚未被 ZCode 等原生宿主实际加载；仅完成进程级单元/手工协议验证。
 - MCP 只读 gate 不授权、不做模型审核，也不阻止宿主自己的未批准工具调用。
-- Codex 的 question/cancel/decline 三个场景，以及 ZCode 的桌面四角色审核与签名工作流
-  demo，尚未在当前安装版本上复跑。
+- ZCode 的桌面四角色审核与签名工作流 demo，尚未在当前安装版本上复跑。
+- Codex 的原生 UI 与签名 account 溯源仍未验证；real-review 的 `turn_status=TIMEOUT`
+  是既有客户端等待边界，不是回归。
 - EfficiencyRuntime 已接入操作边界，Codex App Server 已提供真实 tokenUsage/耗时
   观测，效率准入也可持久记录并跨进程累计预算；仍缺同回合派发前 forecast、其他宿主观测
   适配器和更大真实样本，因此效率结论继续为 `PARTIAL/BOUNDED`。
