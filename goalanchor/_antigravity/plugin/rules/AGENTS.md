@@ -47,11 +47,13 @@ call may open a host permission prompt; that is expected.
   `ServerName: "goalanchor_graphify"`, `ToolName: "graph_stats"`,
   `Arguments: {}` first. Then use `query_graph`/`get_node`/`get_neighbors`
   through the same `call_mcp_tool` path before broad file reads. Use
-  `graphify-out/GRAPH_REPORT.md` only when the graph tools do not surface
-  enough context.
-- `graphify-out/graph.json` is the project graph. If it is missing or stale,
-  run `graphify update .` (AST-only) and, when configured, the semantic
-  document layer.
+  `GRAPH_REPORT.md` in the configured Graphify output directory only when the
+  graph tools do not surface enough context.
+- The project graph lives in the configured Graphify output directory (shown in
+  the installed rules and `GRAPHIFY_OUT`). The plugin MCP server is configured
+  with its exact `graph.json` path. If it is missing or stale, run
+  `graphify update .` (AST-only) with the same `GRAPHIFY_OUT` and, when
+  configured, the semantic document layer.
 - Graphify rules are advisory. The plugin's `SessionStart` hook refreshes the
   AST graph when it exists, and its `PreInvocation` hook injects a one-time
   reminder; neither blocks ordinary reads.

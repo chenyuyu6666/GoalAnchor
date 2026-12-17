@@ -12,7 +12,7 @@
 | `conftest.py` | 共享夹具与临时目录/进程辅助 |
 
 2026-11-19 EfficiencyRuntime + host provider + durable admission 切片的全量 JUnit
-（`audit/full-suite-efficiency-admission.xml`）记录 1,424 个用例，0 failure / 0 error /
+（`<workspace>/Doc/03_验证与测试/audit/full-suite-efficiency-admission.xml`）记录 1,424 个用例，0 failure / 0 error /
 0 skipped。实际收集数会随测试增加而变化；需要精确基线时应以当次 JUnit 为准，而不是
 本文中的历史计数。测试以离线、确定性为原则，平台探测类测试使用受控 fixture。
 （2026-11-19 复核后追加：最终门禁为 `1,428 passed / 0 failed / 0 skipped`，136.685s，
@@ -23,7 +23,7 @@ JUnit SHA-256 `0EC822…95A46`。复核中新增的 schema 精确性回归要求
 ## 运行
 
 ```powershell
-cd D:\Project\GoalAnchor\Project\GoalAnchor
+cd <repo-root>
 python -m pip install -e .
 python -m pytest -q
 

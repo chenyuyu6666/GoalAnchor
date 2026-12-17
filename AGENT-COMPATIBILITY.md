@@ -166,7 +166,7 @@ Provider、模型和该模型支持的 reasoning level；Provider 配置只按�
 
 2026-10-25 本机记录：桌面 GLM-5.3-Flash 完成短句测试和四角色缺证据拒绝测试；
 App Server 的 Coding Plan `ark-code-latest/low` 完成一次关联终态、零工具调用的真实测试。
-详见 `audit/zcode-desktop-review-20261025.json` 与 `audit/zcode-protocol-plan-state-20261025.json`。
+详见 `<workspace>/Doc/03_验证与测试/audit/zcode-desktop-review-20261025.json` 与 `<workspace>/Doc/03_验证与测试/audit/zcode-protocol-plan-state-20261025.json`。
 
 `scripts/zcode_goalanchor_bridge.py` 目前是实验性的 legacy/advisory 适配器。
 它拒绝 Strict 输入、错误 envelope、多段 JSON 和不明确的终态；0.17.0 的 one-shot
@@ -203,18 +203,27 @@ python -m goalanchor antigravity verify --live
   安装器补齐 Graphify MCP、SessionStart/PreInvocation hooks；Graphify 自带的
   `~/.gemini/antigravity/mcp_config.json` 提示是旧路径，不采用。
 - 权限模式：`--hooks audit|enforce|off`；`enforce` 才会 deny 未授权的变更类工具。
-- **外层工作区**：如果 IDE 打开的是外层目录（如 `D:\Project\GoalAnchor`），
-  而 Git/Python 仓库在子目录（如 `Project\GoalAnchor`），使用
+- **外层工作区**：如果 IDE 打开的是外层目录（`<workspace>`），
+  而 Git/Python 仓库在子目录（如 `<workspace>\Project\GoalAnchor`），使用
   `--workspace-root` 让安装器同时写外层：
 
   ```text
-  python -m goalanchor antigravity install --scope project --workspace-root D:\Project\GoalAnchor --with-graphify --hooks enforce
-  python -m goalanchor antigravity verify --workspace-root D:\Project\GoalAnchor
+  python -m goalanchor antigravity install --scope project --workspace-root <workspace> --with-graphify --hooks enforce
+  python -m goalanchor antigravity verify --workspace-root <workspace>
   ```
 
   安装器会把 plugin 镜像到外层 `.agents/plugins/goalanchor/`，并把 Skill 写到
   外层 `.agents/skills/goalanchor/`；镜像原地覆盖，避免运行中的 MCP server
   锁定目录。不传 `--workspace-root` 时只写代码仓库。
+- **工程图谱位置**：`--graphify-out <dir>` 同时把 Graphify MCP 指向该目录的
+  `graph.json`，并在 graphify hook 中写入 `GRAPHIFY_OUT`；省略时依次读取
+  `GRAPHIFY_OUT` 环境变量、已安装 plugin 配置，最后才回退到仓库 `graphify-out/`。
+  本工作区的工程图谱位于 `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`：
+
+  ```text
+  python -m goalanchor antigravity install --scope project --workspace-root <workspace> --with-graphify --hooks enforce --graphify-out <workspace>\Doc\GoalAnchor-Knowledge-Graph\graphify-out
+  python -m goalanchor antigravity verify --workspace-root <workspace> --graphify-out <workspace>\Doc\GoalAnchor-Knowledge-Graph\graphify-out
+  ```
 
 MCP：Antigravity 2.39 只从以下位置读取 `mcpServers`：
 

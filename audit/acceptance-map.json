@@ -1,6 +1,6 @@
 {
   "draft": false,
-  "spec": "D:\\Project\\GoalAnchor\\Doc\\02_开发规格\\GoalAnchor-可信基础与跨平台交互协议规格-v0.1.md",
+  "spec": "<workspace>\\Doc\\02_开发规格\\GoalAnchor-可信基础与跨平台交互协议规格-v0.1.md",
   "status_rule": "Core PASS means mapped executable tests exercise exact scenario at the declared controlled layer. PARTIAL remains NOT_RUN for full scenario even when nearby mapped tests pass. Native status is independent.",
   "cases": [
     {
@@ -1249,8 +1249,8 @@
   },
   "remaining_gaps": [],
   "v1_0_phase_reference": {
-    "note": "The 58 cases above reflect their own recorded run against the v0.1 spec. Phase-level status for the GoalAnchor v1.0 plan (P0-P7) is tracked authoritatively in audit/goalanchor-v1.0-status.json.",
-    "status_matrix": "audit/goalanchor-v1.0-status.json",
-    "host_matrix": "audit/host-matrix-v1.0.json"
+    "note": "The 58 cases above reflect their own recorded run against the v0.1 spec. Phase-level status for the GoalAnchor v1.0 plan (P0-P7) is tracked authoritatively in <workspace>/Doc/03_验证与测试/audit/goalanchor-v1.0-status.json.",
+    "status_matrix": "<workspace>/Doc/03_验证与测试/audit/goalanchor-v1.0-status.json",
+    "host_matrix": "<workspace>/Doc/03_验证与测试/audit/host-matrix-v1.0.json"
   }
 }

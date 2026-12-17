@@ -1,6 +1,6 @@
 # v0.9.3 交付目录
 
-本目录是 v0.9.3 的权威交付目录，包含最终发布包、校验和、发布 manifest 和发布说明。
+本目录是 v0.9.3 的发布元数据目录，包含校验和、发布 manifest 和发布说明；wheel/sdist 发布包在 GitHub Release，不随 Git 分发。
 
 发布提交：`c95c3bf8b0725018caf744b5b7b6e917d44662f1`
 GitHub Release：[v0.9.3](https://github.com/chenyuyu6666/GoalAnchor/releases/tag/v0.9.3)（Release ID `443739062`）
@@ -8,8 +8,8 @@ annotated tag object：`294702066c7ab9c3696bf98473e346d86e9b2f6c`
 
 | 文件 | 用途 |
 |---|---|
-| `goalanchor-0.9.3-py3-none-any.whl` | 正式 wheel |
-| `goalanchor-0.9.3.tar.gz` | 正式 sdist |
+| `goalanchor-0.9.3-py3-none-any.whl` | GitHub Release 上的正式 wheel（不随 Git 分发） |
+| `goalanchor-0.9.3.tar.gz` | GitHub Release 上的正式 sdist（不随 Git 分发） |
 | `SHA256SUMS.txt` | wheel/sdist 校验和 |
 | `release-manifest.json` | 发布提交、tag、Release、镜像和资产哈希 |
 | `release-notes.md` | 发布说明正文 |
@@ -25,12 +25,7 @@ ee23ce3e340c37bdda7516971a93c3e77b1018351dbecd69c2421e17b7542fab  goalanchor-0.9
 
 ## 校验
 
-在当前目录执行：
-
-```powershell
-Get-FileHash -Algorithm SHA256 .\goalanchor-0.9.3-py3-none-any.whl
-Get-FileHash -Algorithm SHA256 .\goalanchor-0.9.3.tar.gz
-```
+发布包从 [GitHub Release](https://github.com/chenyuyu6666/GoalAnchor/releases/tag/v0.9.3) 下载；下载文件的 SHA-256 应与 `SHA256SUMS.txt` 一致。
 
 ## 版本边界
 

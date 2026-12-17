@@ -76,11 +76,15 @@ nested directory, add `--workspace-root` so the plugin and Skill are mirrored
 into the IDE workspace as well:
 
 ```text
-python -m goalanchor antigravity install --scope project --workspace-root D:\Project\GoalAnchor --with-graphify --hooks enforce
-python -m goalanchor antigravity verify --workspace-root D:\Project\GoalAnchor --live
+python -m goalanchor antigravity install --scope project --workspace-root <workspace> --with-graphify --hooks enforce
+python -m goalanchor antigravity verify --workspace-root <workspace> --live
 ```
 
-The installer writes the plugin `mcp_config.json`, hooks, rules and the
+Replace `<workspace>` with the outer IDE directory. To keep the generated graph
+outside the repository, add `--graphify-out <dir>` to `install` (and `verify`);
+the installer points the Graphify MCP server at `<dir>/graph.json` and writes
+`GRAPHIFY_OUT` into the Graphify hook, so `graphify update .` does not create a
+repository-local `graphify-out/`. The installer writes the plugin `mcp_config.json`, hooks, rules and the
 GoalAnchor/Graphify servers, and validates the plugin with
 `agy plugin validate --strict`. The workspace mirror is updated in place so a
 running MCP server's locked plugin directory does not block the install.

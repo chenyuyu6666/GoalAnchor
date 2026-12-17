@@ -1,6 +1,6 @@
 # v0.9.1 交付目录
 
-本目录是 v0.9.1 的唯一权威交付目录，位于 Git 仓库内：
+本目录是 v0.9.1 的发布元数据目录（历史交付快照），位于 Git 仓库内：
 
 ```text
 Project\GoalAnchor\delivery\v0.9.1\
@@ -8,8 +8,8 @@ Project\GoalAnchor\delivery\v0.9.1\
 
 | 文件 | 用途 |
 |---|---|
-| `goalanchor-0.9.1-py3-none-any.whl` | 正式 wheel |
-| `goalanchor-0.9.1.tar.gz` | 正式 sdist |
+| `goalanchor-0.9.1-py3-none-any.whl` | GitHub Release 上的正式 wheel（不随 Git 分发） |
+| `goalanchor-0.9.1.tar.gz` | GitHub Release 上的正式 sdist（不随 Git 分发） |
 | `SHA256SUMS.txt` | wheel/sdist 校验和 |
 | `release-manifest.json` | 发布元数据：提交、tag、Release、镜像与资产哈希 |
 | `release-notes.md` | 发布说明正文 |
@@ -17,14 +17,7 @@ Project\GoalAnchor\delivery\v0.9.1\
 
 ## 校验
 
-在当前目录执行：
-
-```powershell
-Get-FileHash -Algorithm SHA256 .\goalanchor-0.9.1-py3-none-any.whl
-Get-FileHash -Algorithm SHA256 .\goalanchor-0.9.1.tar.gz
-```
-
-应分别为：
+发布包从 [GitHub Release](https://github.com/chenyuyu6666/GoalAnchor/releases/tag/v0.9.1) 下载；下载文件的 SHA-256 应与 `SHA256SUMS.txt` 一致：
 
 ```text
 c6032c89c1a868d7f4cf2e70467dfe934661cbaa61df3c72e68170bd4c4a143c  wheel
@@ -40,7 +33,7 @@ e10e3a29b5db0116bc37497df5865d7cb138ecd392add6e33e2d7508acffc394  sdist
 
 ## 维护规则
 
-1. 每个版本一个目录，目录内含本说明、包、校验和、manifest 与发布说明。
+1. 每个版本一个目录，目录内含本说明、校验和、manifest 与发布说明；发布包在 GitHub Release。
 2. 包哈希不同的产物不得互相覆盖、重命名合并或混合校验。
 3. `release-manifest.json` 是发布元数据的单一来源；其他位置引用路径，不再复制。
 4. 旧版本 `delivery/v0.8.0` 保留为历史交付，不参与 v0.9.1 校验。

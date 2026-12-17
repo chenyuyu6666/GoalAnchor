@@ -10,7 +10,7 @@
   "tag_name": "v0.8.0",
   "tag_message": "v0.8.0 发布 GoalAnchor 可信工作流",
   "release_title": "v0.8.0 GoalAnchor 可信工作流",
-  "release_notes_file": "D:\\Project\\GoalAnchor\\Delivery\\v0.8.0-release-1af37a3\\release-notes.md",
+  "release_notes_file": "<workspace>\\Delivery\\v0.8.0-release-1af37a3\\release-notes.md",
   "assets": [
     {
       "name": "goalanchor-0.8.0-py3-none-any.whl",

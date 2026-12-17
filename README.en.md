@@ -274,8 +274,8 @@ GoalAnchor/
 ├── skills/                   product Skill and third-party Skill snapshots
 ├── scripts/                  validation, regression, benchmark, bundle sync, host checks
 ├── examples/                 offline multi-Agent review example
-├── audit/                    acceptance map and JUnit evidence
-├── delivery/                 published artifacts (wheel/sdist/checksums/manifest)
+├── audit/                    acceptance map (history evidence in <workspace>/Doc/03_验证与测试/audit/)
+├── delivery/                 release metadata (packages live in GitHub Releases, not Git)
 ├── .github/ .workflow/       GitHub Actions / Gitee Go pipelines
 ├── pyproject.toml            package metadata, dependencies, Ruff/Mypy/pytest config
 ├── MANIFEST.in               sdist packaging manifest
@@ -293,7 +293,7 @@ GoalAnchor/
 └── README.md / README.en.md  Chinese/English documentation
 ```
 
-`build/`, `.venv/`, caches, `test-results/`, and `graphify-out/` are local generated files, not source structure.
+`build/`, `.venv/`, caches, and `test-results/` are local generated files, not source structure. The Graphify project graph is written to the directory passed via `--graphify-out` (in this workspace, `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`), not under the repository by default.
 
 ## Dependencies and development
 
@@ -397,6 +397,8 @@ These applications can install and use the Skill but have no built-in dispatcher
 **Pi CLI and PI-Desktop are different products**: the former is a terminal Agent installed with `--target pi`; the latter is a desktop application that requires a separate plugin build.
 
 **Antigravity and Gemini CLI use different global Skill roots**: Antigravity uses `~/.gemini/config/skills`, while Gemini CLI uses `~/.gemini/skills`; both use `.agents/skills` at project scope. `--target antigravity` writes only to the former and does not modify Gemini CLI's directory.
+
+**Outer IDE workspace**: if the IDE opens an outer directory while the Git/Python repository lives in a subdirectory, add `--workspace-root <outer-directory>`; the installer mirrors the plugin to the outer `.agents/plugins/goalanchor/` and installs the Skill under `.agents/skills/goalanchor/`. Pass the same flag to `verify`.
 
 ### 3. Desktop plugin: PI-Desktop
 

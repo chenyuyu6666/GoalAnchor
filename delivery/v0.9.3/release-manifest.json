@@ -63,7 +63,7 @@
     "release_pending_reason": "Gitee access token unavailable in the local credential store (only an account password is present)"
   },
   "verification": {
-    "pytest": "PASS_1305_EXIT_0 (144.45s; JUnit evidence audit/full-suite-0.9.3.xml)",
+    "pytest": "PASS_1305_EXIT_0 (144.45s; JUnit evidence <workspace>/Doc/03_验证与测试/audit/full-suite-0.9.3.xml)",
     "ruff": "PASS",
     "mypy": "PASS_42_FILES",
     "skill_bundle": "IN_SYNC",

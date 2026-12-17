@@ -269,8 +269,8 @@ GoalAnchor/
 ├── skills/                   产品 Skill 与第三方 Skill 快照
 ├── scripts/                  验证、回归、基准、Skill 同步与宿主检查脚本
 ├── examples/                 离线多 Agent 审核示例
-├── audit/                    验收映射与 JUnit 证据
-├── delivery/                 已发布交付物（wheel/sdist/校验和/manifest）
+├── audit/                    验收映射（历史证据在 <workspace>/Doc/03_验证与测试/audit/）
+├── delivery/                 发布元数据（发布包在 GitHub Release，不入库）
 ├── .github/ .workflow/       GitHub Actions / Gitee Go 流水线
 ├── pyproject.toml            包元数据、依赖、Ruff/Mypy/pytest 配置
 ├── MANIFEST.in               sdist 打包清单
@@ -288,7 +288,7 @@ GoalAnchor/
 └── README.md / README.en.md  中英文说明
 ```
 
-`build/`、`.venv/`、缓存、`test-results/` 和 `graphify-out/` 是本地生成物，不属于源码结构。
+`build/`、`.venv/`、缓存和 `test-results/` 是本地生成物，不属于源码结构。Graphify 工程图谱通过 `--graphify-out` 指定输出目录（本工作区放在 `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`），默认不在仓库内生成。
 
 ## 依赖与开发
 
@@ -392,6 +392,8 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 **Pi CLI 与 PI-Desktop 是两个不同产品**：前者是终端 Agent，用 `--target pi` 安装 Skill；后者是桌面应用，必须构建独立插件。
 
 **Antigravity 与 Gemini CLI 的 Skill 根目录不同**：Antigravity 全局使用 `~/.gemini/config/skills`，Gemini CLI 使用 `~/.gemini/skills`；项目级都使用 `.agents/skills`。`--target antigravity` 只会写入前者，不会修改 Gemini CLI 的目录。
+
+**外层 IDE 工作区**：如果 IDE 打开的是外层目录、而 Git/Python 仓库在子目录，安装命令加 `--workspace-root <外层目录>`；安装器会同时写外层 `.agents/plugins/goalanchor/` 与 `.agents/skills/goalanchor/`，`verify` 也要带同样的参数。
 
 ### 三、桌面插件：PI-Desktop
 
