@@ -235,6 +235,10 @@ def build_plugin(destination: Path, *, archive: Path | None = None) -> dict[str,
             relative = path.relative_to(Path(__file__).parent)
             if relative.parts[0].startswith("_") and relative.parts[0] not in (
                 "__init__.py", "__main__.py", "_version.py",
+                # The portable runtime is self contained: every private module
+                # the copied sources import has to travel with them, otherwise
+                # the isolated bridge fails with an ImportError.
+                "_grants.py", "_hosts",
             ):
                 continue
             target = library / relative
