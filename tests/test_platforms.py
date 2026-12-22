@@ -40,7 +40,7 @@ from goalanchor.platforms import (
     extract_result_payload,
     render_agent_prompt,
 )
-from goalanchor.review_service import ReviewContext, ReviewerResult
+from goalanchor.review_service import ArbiterResult, ReviewContext, ReviewerResult
 
 FAKE_AGENT = r"""
 import json, re, sys
@@ -234,6 +234,55 @@ class TestRenderAgentPrompt:
         assert "reviewer results" in prompt
         assert "F-1" in prompt
         assert "disagrees_with_reviewers" in prompt
+
+    def test_arbiter_prompt_has_no_findings_field_rule(self, context: ReviewContext):
+        request = AgentRequest(
+            role=AgentRole.ARBITER,
+            agent_id="arbiter",
+            round_number=1,
+            risk=ReviewRisk.HIGH,
+            context=context,
+        )
+        prompt = render_agent_prompt(request)
+        # The arbiter's schema has no findings field.  Asking for one makes the
+        # model answer with a field the strict field-set check rejects, so the
+        # findings rule is only shown to the roles whose schema carries it.
+        assert "findings must be a non-empty array" not in prompt
+        assert '"findings"' not in prompt
+        assert "verdict is one of PASS, WARN, FAIL" in prompt
+        zh_prompt = render_agent_prompt(request, language="zh")
+        assert "findings 必须是非空数组" not in zh_prompt
+        assert "verdict 取 PASS、WARN、FAIL 之一" in zh_prompt
+
+    def test_reviewer_and_meta_prompts_keep_the_findings_field_rule(self, context: ReviewContext):
+        reviewer = AgentRequest(
+            role=AgentRole.REVIEWER,
+            agent_id="reviewer-1",
+            round_number=1,
+            risk=ReviewRisk.HIGH,
+            context=context,
+        )
+        meta = AgentRequest(
+            role=AgentRole.META_REVIEWER,
+            agent_id="meta-reviewer",
+            round_number=1,
+            risk=ReviewRisk.HIGH,
+            context=context,
+            arbiter_result=ArbiterResult(
+                arbiter_id="arbiter",
+                round_number=1,
+                verdict="PASS",
+                summary="arbiter summary",
+                rationale="arbiter rationale",
+                reviewer_ids=("reviewer-1",),
+                context_fingerprint=context.fingerprint,
+                disagrees_with_reviewers=False,
+            ),
+        )
+        for request in (reviewer, meta):
+            prompt = render_agent_prompt(request)
+            assert "findings must be a non-empty array" in prompt
+            assert '"findings"' in prompt
 
     def test_dispute_packet_is_included(self, context: ReviewContext):
         request = AgentRequest(

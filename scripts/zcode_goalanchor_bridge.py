@@ -73,6 +73,10 @@ _META_FIELDS = frozenset(
         "isolated",
     }
 )
+# The arbiter's schema carries a summary and a rationale instead of a
+# findings array (findings are the reviewer's and the meta reviewer's
+# channel), so a model that answers with one is not breaking the contract.
+_ARBITER_TOLERATED_FIELDS = frozenset({"findings"})
 
 
 def _mapping(value: object, field_name: str) -> Mapping[str, Any]:
@@ -86,6 +90,21 @@ def _fields(payload: Mapping[str, Any], allowed: frozenset[str]) -> dict[str, An
     if set(payload) != allowed:
         raise AgentRuntimeError("role result has missing or unsupported fields")
     return dict(payload)
+
+
+def _arbiter_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Accept the arbiter payload, tolerating only the schema-free ``findings`` key.
+
+    Every other extra key and every missing key still fails, so a failure flag
+    or an unverified model field can never be dropped by this tolerance.
+    """
+
+    present = set(payload)
+    if (present - _ARBITER_FIELDS) - _ARBITER_TOLERATED_FIELDS:
+        raise AgentRuntimeError("role result has missing or unsupported fields")
+    if _ARBITER_FIELDS - present:
+        raise AgentRuntimeError("role result has missing or unsupported fields")
+    return {key: value for key, value in payload.items() if key in _ARBITER_FIELDS}
 
 
 def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -167,7 +186,7 @@ def _validate_result(request: AgentRequest, payload: Mapping[str, Any]) -> dict[
             raise AgentRuntimeError("ZCode reviewer result is not bound to this request")
         return reviewer_result.to_dict()
     if request.role is AgentRole.ARBITER:
-        arbiter_result = ArbiterResult.from_dict(_fields(payload, _ARBITER_FIELDS))
+        arbiter_result = ArbiterResult.from_dict(_arbiter_fields(payload))
         expected_reviewer_ids = tuple(item.reviewer_id for item in request.reviewer_results)
         if (
             arbiter_result.arbiter_id != request.agent_id

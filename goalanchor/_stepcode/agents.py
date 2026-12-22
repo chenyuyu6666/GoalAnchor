@@ -10,11 +10,13 @@ contract everywhere.
 
 from __future__ import annotations
 
+from ..agent_runtime import AgentRole
 from ..platforms.platform_prompt import (
     _ARBITER_SHAPE,
     _META_SHAPE,
     _PROMPT_TEXTS,
     _REVIEWER_SHAPE,
+    field_rules,
 )
 
 ROLES: dict[str, dict[str, str]] = {
@@ -76,7 +78,7 @@ def render_profile(role: str, *, language: str = "en") -> str:
             "",
             spec["shape"],
             "",
-            texts["field_rules"],
+            *field_rules(AgentRole(role), language=language),
             "",
         ]
     )
