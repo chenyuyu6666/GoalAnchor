@@ -117,7 +117,7 @@ Install into the current project:
 goalanchor install --target claude --scope project --project-root .
 ```
 
-After installation, create or refresh a host session and ask the Agent to review a formed plan, change, or conclusion. Valid targets are `agents`, `antigravity`, `claude`, `codex`, `cursor`, `custom`, `dsh`, `gemini`, `opencode`, `pi`, and `zcode`; a Skill install target only controls where files are placed and does not imply built-in dispatch. See [Supported applications](#supported-applications) for each application's purpose, integration, and role.
+After installation, create or refresh a host session and ask the Agent to review a formed plan, change, or conclusion. Valid targets are `agents`, `antigravity`, `claude`, `codex`, `cursor`, `custom`, `dsh`, `gemini`, `minimax`, `opencode`, `pi`, `stepcode`, `workbuddy`, and `zcode`; a Skill install target only controls where files are placed and does not imply built-in dispatch. See [Supported applications](#supported-applications) for each application's purpose, integration, and role.
 
 ### Install the PI-Desktop plugin
 

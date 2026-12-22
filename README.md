@@ -117,7 +117,7 @@ goalanchor install --target codex --scope user
 goalanchor install --target claude --scope project --project-root .
 ```
 
-安装后新建或刷新宿主会话，再让 Agent 使用 GoalAnchor 检查已形成的计划、改动或结论。可选目标为 `agents`、`antigravity`、`claude`、`codex`、`cursor`、`custom`、`dsh`、`gemini`、`opencode`、`pi`、`zcode`；Skill 安装目标只表示文件放置方式，不代表该宿主具备内置 Agent 调度。各应用的用途、接入方式与角色见[支持的应用](#支持的应用)。
+安装后新建或刷新宿主会话，再让 Agent 使用 GoalAnchor 检查已形成的计划、改动或结论。可选目标为 `agents`、`antigravity`、`claude`、`codex`、`cursor`、`custom`、`dsh`、`gemini`、`minimax`、`opencode`、`pi`、`stepcode`、`workbuddy`、`zcode`；Skill 安装目标只表示文件放置方式，不代表该宿主具备内置 Agent 调度。各应用的用途、接入方式与角色见[支持的应用](#支持的应用)。
 
 ### 安装 PI-Desktop 插件
 
