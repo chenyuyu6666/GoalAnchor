@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import zipfile
@@ -183,3 +184,39 @@ def test_node_behavior_suite(tmp_path: Path) -> None:
         env={**os.environ, "GOALANCHOR_TEST_PYTHON": sys.executable, "GOALANCHOR_TEST_PLUGIN": str(plugin)},
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_portable_runtime_carries_the_private_modules_it_imports(tmp_path: Path) -> None:
+    """The isolated bridge must not depend on the repository or an install.
+
+    The runtime copies the package sources, and every module level private
+    import has to travel with them: the bridge runs ``python -I``, so a
+    missing module is an ImportError that only shows up on a host without the
+    package installed.
+    """
+
+    destination = tmp_path / "plugin"
+    build_plugin(destination)
+    library = destination / "runtime" / "goalanchor"
+
+    missing: list[str] = []
+    for source in sorted(library.rglob("*.py")):
+        text = source.read_text(encoding="utf-8")
+        for match in re.finditer(r"^from \.(_[A-Za-z_][\w]*) import", text, re.MULTILINE):
+            name = match.group(1)
+            if name in ("__init__", "__main__", "_version"):
+                continue
+            module = library / f"{name}.py"
+            package = library / name / "__init__.py"
+            if not module.exists() and not package.exists():
+                missing.append(f"{source.relative_to(library)} imports {name}")
+    assert not missing, missing
+
+    # -S drops site-packages, so the runtime can only work with what it carries.
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(destination / "runtime/bridge.py")],
+        input=json.dumps({"protocol_version": 1, "operation": "preflight", "record": preflight()}),
+        text=True, capture_output=True, cwd=tmp_path, timeout=15, encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["result"]["passed"]

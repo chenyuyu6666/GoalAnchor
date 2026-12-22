@@ -73,6 +73,9 @@ GoalAnchor 负责角色绑定、Reviewer 并行、Arbiter 汇总、Meta Reviewer
 | Antigravity | `~/.gemini/config/skills` | `.agents/skills` |
 | OpenCode | `~/.config/opencode/skills` | `.opencode/skills` |
 | Pi | `~/.pi/agent/skills` | `.pi/skills` |
+| WorkBuddy | `~/.workbuddy/skills` | `.workbuddy/skills` |
+| MiniMax Code | `~/.minimax/agents/<agent>/skills`、`~/.minimax/skills` | `.minimax/skills` |
+| StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`~/.agents/skills` | `.stepcode/skills` |
 | Agent Skills 通用根 | `~/.agents/skills` | `.agents/skills` |
 | 其他工具 | `--destination` 指定 | `--destination` 指定 |
 
@@ -156,6 +159,21 @@ Windows 桌面安装可能不注册 `zcode` PATH 命令。检测时应同时检�
 SHA-256 已从 10 月的 `97490d0f…` 变为 `dd70b11e…`。桌面四角色审核与签名工作流 demo
 仍是 3.16.3 / CLI 0.17.0 的证据。
 
+2026-12-20 在同一安装版本上复验：协议预检 `PREFLIGHT_VERIFIED`，使用 `magpie` /
+`auto/deepseek-v4.1-flash` / `medium` 完成一次关联无工具回合（`resultType=success`、
+0 工具调用、2,510 tokens、16.218s）；`ark-code-latest/low` 预检通过但一次 send 返回
+`turn.failed`（UNCLASSIFIED），本轮未采用。ZCode 通过项目 `.zcode/config.json` 发现
+`goalanchor` MCP server（初始 `untrusted`），`workspace/mcp/trust` 接受后 `mcp/list`
+的 `connect` 返回 `connected`、`toolCount=3`、`protocolEra=legacy`；该证据仅证明宿主
+MCP 发现/信任/连接与工具列表加载，CLI app-server 路径不执行工具调用，桌面 UI 内 MCP
+工具调用仍未验证。四角色合成审核提示（reviewer-1/2、arbiter、meta_reviewer，来源
+2026-10-25 packet）经 app-server 使用 `magpie` / `auto/glm-5.3-flash` / `high` 全部
+返回 `SUCCESS` + `FAIL` 且 packet digest 一致（合计 12,639 tokens）；这是 app-server
+传输层证据，不是桌面 UI 四角色证据。证据位于
+`<workspace>/Doc/03_验证与测试/audit/zcode-protocol-{preflight,send}-20261220.json`、
+`<workspace>/Doc/03_验证与测试/audit/zcode-mcp-load-20261220.json` 与
+`<workspace>/Doc/03_验证与测试/audit/zcode-appserver-four-role-review-20261220.json`。
+
 `scripts/zcode_protocol_probe.py` 是仓库内的有界原生协议验收工具（不随 wheel 安装）。
 执行 `python scripts/zcode_protocol_probe.py --help` 查看参数：显式指定 CLI、隔离工作目录、
 Provider、模型和该模型支持的 reasoning level；Provider 配置只按路径交给宿主，不读写凭据。
@@ -178,10 +196,15 @@ App Server 的 Coding Plan `ark-code-latest/low` 完成一次关联终态、零�
 `type: result` 输出缺少本适配器所需的明确成功标记，不能据此出具可信审核证明。
 原生 UI 的真实模型答复另作证据，不能用离线 fake CLI 测试替代。
 Strict question、approval、reconcile 和 closure 强制能力仍需独立验收。
+2026-12-20 通过 `scripts/zcode_appserver_bridge.py` 运行 GoalAnchor `review-cycle` 时，
+两名 reviewer 结果校验通过，但 arbiter 返回额外 `findings` 字段被严格字段集校验拒绝
+（`role result has missing or unsupported fields`），四角色链路未完成；上述四角色证据
+使用原始逐角色提示直接经 app-server 取证。提示词/bridge 字段对齐仍待后续修复。
 
 当前源码另有零依赖的 `python -m goalanchor.mcp_server`，通过 MCP 暴露只读 gate 和能力
-查询；它不授权、不做模型审核、也不拦截宿主工具。ZCode 的 MCP 注册样例已存在，但宿主
-实际加载尚未验证。
+查询；它不授权、不做模型审核、也不拦截宿主工具。ZCode 3.18.2 / CLI 0.17.1 已通过
+app-server `mcp/list` 验证项目 `.zcode/config.json` 的 `goalanchor` MCP server 加载
+（`connected`、`toolCount=3`）；桌面 UI 内 MCP 工具调用与其他宿主的实际加载仍未验证。
 
 ### Antigravity
 
@@ -310,6 +333,52 @@ argv 接收提示词，长上下文需要自行桥接，因此 GoalAnchor 暂不
 
 Pi 支持 `.pi/skills`、`.agents/skills` 和 `~/.pi/agent/skills`。本仓库的 `pi` target 使用 Pi 原生目录；也可以使用 `agents` target 复用中立目录。当前机器未安装 Pi，因此本地记录只覆盖目录投影和文件哈希，未覆盖 Pi 运行时自动发现。
 Pi 的显式调用名为 `/skill:goalanchor`。
+
+### WorkBuddy、MiniMax Code、StepCode
+
+三个宿主都有自己的工具调用拦截面，因此 GoalAnchor 用宿主原生机制接入，而不是只放一个 Skill 文件。
+本节的能力契约来自本机已安装宿主包的**一手代码**（WorkBuddy 5.13.2、MiniMax Code 3.1.28、StepCode 1.0.6）；
+**尚未在真实会话里观察到一次宿主拒绝**，所以默认 `--enforcement audit`（只记录、不拦截）。
+
+| 宿主 | Skill 根目录 | 强制面 | MCP 配置 | 强制等级 |
+|---|---|---|---|---|
+| WorkBuddy | `~/.workbuddy/skills`（项目 `.workbuddy/skills`） | `~/.workbuddy/settings.json` → `hooks.PreToolUse`；`matcher` 是正则，命中后执行命令型 hook，可用 `permissionDecision` = `deny` / `ask` / `allow` | `~/.workbuddy/mcp.json` | `hooks` 模式 `LIMITED` |
+| MiniMax Code | `~/.minimax/agents/mavis/skills`（主 agent 根目录优先级最高）、`~/.minimax/skills`（项目 `.minimax/skills`） | `~/.minimax/hooks.json`（顶层需 `"enabled": true`）或插件内 `hooks/hooks.json` | 插件 `servers.mcp.json` | `hooks` 模式 `LIMITED` |
+| StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`<项目>/.stepcode/skills`、`~/.agents/skills` | `~/.stepcode/agent/extensions/goalanchor-guard.mjs`：`pi.on('tool_call')` 返回 `{block: true}` 即被宿主拒绝 | `~/.stepcode/config.toml` → `[mcp_servers.goalanchor]` | `extension` 模式 `LIMITED` |
+
+命令：
+
+```text
+python -m goalanchor workbuddy install --scope user [--enforcement audit|enforce|off]
+python -m goalanchor minimax install --scope user [--enforcement audit|enforce|off]
+python -m goalanchor stepcode install --scope user
+python -m goalanchor workbuddy verify --scope user
+python -m goalanchor minimax verify --scope user
+python -m goalanchor stepcode verify --scope user
+```
+
+每个安装器都会写：宿主原生插件包（`.codebuddy-plugin/plugin.json` / `.minimax-plugin/plugin.json` /
+`step.plugin.json`）、Skill、强制面配置，并合并 MCP server。写入是原子的（临时文件 + `os.replace`），
+旧文件留 `.bak`，重复执行结果不变；**不写穿符号链接**——`goalanchor install` 遇到符号链接目标会直接
+拒绝并说明链接指向，需要 `--replace-link` 才会把链接换成 GoalAnchor 自有副本（链接指向的目录本身不受影响）。
+
+StepCode 另外提供**原生审核子代理**：`~/.stepcode/agent/agents/goalanchor-{reviewer,arbiter,meta-reviewer}.md`，
+正文沿用其它宿主同一套角色提示与 JSON 契约，可用 StepCode 自带的 `subagent` 工具并行拉起两名 reviewer，
+再链式拉起仲裁与元审核。
+
+一次性授权**按宿主分开存放**：`goalanchor_preflight` 的 `host` 参数取 `antigravity` / `workbuddy` /
+`minimax` / `stepcode`，授权库互不通用，宿主 hook 只消费一次。
+
+门控启动器**放在插件包之外**（WorkBuddy `~/.workbuddy/goalanchor/`、MiniMax Code
+`~/.minimax/goalanchor/`）：宿主的插件管理器一旦移除插件目录，插件包内的命令就会失效，而宿主在
+命令起不来时会拦下所有变更类调用。插件包本身只承载 Skill 与 MCP 声明，**不再重复注册门控**——
+若同一门控在 `settings.json` 与插件包里各注册一次，宿主注册插件后会跑两遍：第一次消费掉一次性
+授权，第二次找不到授权，反而把刚被批准的操作拒掉。
+
+**已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的 `Bash|Edit|Write|MultiEdit|NotebookEdit` 与 MCP 工具、
+MiniMax Code 的 `bash|edit|write|memory|todowrite`、StepCode 的 `bash|edit|write`），只读工具永远放行；
+未知工具按变更类处理（fail-closed）。宿主自身 hook 出错时的行为由宿主决定，GoalAnchor 的 hook 实现
+对变更类工具一律 fail-closed。真实会话中的宿主拒绝事件尚未采集，状态记为"已安装、未在真实会话复验"。
 
 ### PI-Desktop（vastsa）
 

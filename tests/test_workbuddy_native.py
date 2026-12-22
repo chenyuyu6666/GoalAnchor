@@ -1,0 +1,648 @@
+"""Unit tests for the native WorkBuddy integration.
+
+Everything here runs against a temporary directory.  No host application is
+started and nothing is written outside the temporary roots.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from goalanchor import _grants
+from goalanchor._workbuddy import cli, hook, install, paths, plugin
+
+CONFIG_DIR_NAME = paths.CONFIG_DIR_NAME
+SKILL_ID = "goalanchor"
+HOST_NAME = "workbuddy"
+
+
+@pytest.fixture
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """Return a temporary home and project root with a clean environment."""
+
+    for name in (
+        "CODEBUDDY_CONFIG_DIR",
+        "WORKBUDDY_CONFIG_DIR",
+        "GOALANCHOR_WORKBUDDY_GRANTS",
+        "GOALANCHOR_WORKBUDDY_ROOT",
+        "GOALANCHOR_WORKBUDDY_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    (project / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8")
+    return home, project
+
+
+def _event(tool: str, tool_input: dict[str, Any] | None = None, **extra: Any) -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "session_id": "session-1",
+        "transcript_path": "/tmp/transcript.jsonl",
+        "cwd": ".",
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": tool_input if tool_input is not None else {},
+        "call_id": "call-1",
+        "tool_use_id": "use-1",
+    }
+    event.update(extra)
+    return event
+
+
+def _store(project: Path) -> Path:
+    return paths.default_grants_path(project)
+
+
+def _run_hook(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    event: dict[str, Any],
+    argv: list[str] | None = None,
+) -> tuple[int, dict[str, Any], str]:
+    """Run the hook against one event and return its exit code and output."""
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    code = hook.main(argv if argv is not None else [])
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out), captured.out
+
+
+# --------------------------------------------------------------------------
+# hook decision table
+# --------------------------------------------------------------------------
+
+
+def test_read_only_tools_are_never_blocked(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    for tool in ("Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "Task"):
+        result = hook.decide_pre_tool_use(
+            _event(tool, {"file_path": "a.txt"}), enforcement="enforce", root=project
+        )
+        assert result["allowed"] is True, tool
+        assert result["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+
+def test_read_only_mcp_tools_and_the_grant_issuer_are_never_blocked(
+    workspace: tuple[Path, Path],
+) -> None:
+    _home, project = workspace
+    for tool in ("mcp__magpie__web_search", "mcp__goalanchor__goalanchor_preflight"):
+        result = hook.decide_pre_tool_use(
+            _event(tool, {"query": "x"}), enforcement="enforce", root=project
+        )
+        assert result["allowed"] is True, tool
+
+
+def test_unknown_tools_are_left_to_the_host(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    result = hook.decide_pre_tool_use(
+        _event("SomeFutureTool", {}), enforcement="enforce", root=project
+    )
+    assert result["allowed"] is True
+
+
+def test_the_power_shell_tool_is_gated(workspace: tuple[Path, Path]) -> None:
+    """WorkBuddy lists PowerShell among its own mutating tool names."""
+
+    _home, project = workspace
+    assert hook.classify_tool("PowerShell") == "mutating"
+    assert re.match(plugin.DEFAULT_MATCHER, "PowerShell")
+    result = hook.decide_pre_tool_use(
+        _event("PowerShell", {"command": "Get-ChildItem"}), enforcement="enforce", root=project
+    )
+    assert result["allowed"] is False
+
+
+def test_mutation_is_denied_without_a_grant(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+    assert result["allowed"] is False
+    assert result["blocking"] is True
+    assert result["blockSource"] == "json"
+    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "grant" in result["message"].lower()
+
+
+def test_a_grant_is_consumed_exactly_once(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    event = _event("Write", {"file_path": "a.txt", "content": "x"})
+    _grants.issue(
+        _store(project),
+        "session-1",
+        "*",
+        [{"tool": "Write", "input": {"file_path": "a.txt", "content": "x"}}],
+    )
+    first = hook.decide_pre_tool_use(event, enforcement="enforce", root=project)
+    assert first["allowed"] is True
+    second = hook.decide_pre_tool_use(event, enforcement="enforce", root=project)
+    assert second["allowed"] is False
+
+
+def test_a_grant_is_bound_to_its_session(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "another-session",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+    assert result["allowed"] is False
+
+
+def test_audit_mode_allows_a_mutation_and_records_it(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="audit", root=project
+    )
+    assert result["allowed"] is True
+    audit = paths.audit_path(project)
+    assert audit.is_file()
+    assert '"decision": "allow"' in audit.read_text(encoding="utf-8")
+
+
+def test_enforcement_off_allows_a_mutation(workspace: tuple[Path, Path]) -> None:
+    _home, project = workspace
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="off", root=project
+    )
+    assert result["allowed"] is True
+
+
+def test_an_internal_error_fails_closed_for_a_mutation(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _home, project = workspace
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("grant store is unreadable")
+
+    monkeypatch.setattr(hook, "_consume", boom)
+    code, payload, raw = _run_hook(
+        monkeypatch,
+        capsys,
+        _event("Edit", {"file_path": "a.txt"}),
+        ["--enforcement", "enforce"],
+    )
+    assert code == 0
+    assert payload["allowed"] is False
+    assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "failed closed" in payload["message"]
+    assert raw.count("\n") == 1
+
+
+def test_the_hook_writes_exactly_one_json_object(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _home, project = workspace
+    code, payload, raw = _run_hook(monkeypatch, capsys, _event("Read", {"file_path": "a.txt"}))
+    assert code == 0
+    assert raw.endswith("\n")
+    assert len(raw.strip().splitlines()) == 1
+    assert payload["allowed"] is True
+
+
+def test_a_malformed_event_never_prints_a_partial_object(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    code = hook.main([])
+    raw = capsys.readouterr().out
+    assert code == 0
+    assert json.loads(raw) == {}
+
+
+def test_the_hook_ignores_other_events(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    event = _event("Bash", {"command": "echo ok"})
+    event["hook_event_name"] = "PostToolUse"
+    code, payload, _raw = _run_hook(monkeypatch, capsys, event)
+    assert code == 0
+    assert payload == {}
+
+
+# --------------------------------------------------------------------------
+# settings.json merge
+# --------------------------------------------------------------------------
+
+
+def _hook_command() -> str:
+    return f'"C:/plugin/scripts/{paths.MARKER}-hook.cmd"'
+
+
+def test_merge_hooks_preserves_other_keys_and_other_events() -> None:
+    current = {
+        "model": "some-model",
+        "permissions": {"allow": ["Read"]},
+        "hooks": {
+            "PostToolUse": [
+                {"matcher": ".*", "hooks": [{"type": "command", "command": "other-tool"}]}
+            ],
+            "PreToolUse": [
+                {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "other-tool"}]}
+            ],
+        },
+    }
+    merged = install.merge_hooks(current, plugin.hook_events(plugin.hooks_config(_hook_command())))
+    assert merged["model"] == "some-model"
+    assert merged["permissions"] == {"allow": ["Read"]}
+    assert merged["hooks"]["PostToolUse"] == current["hooks"]["PostToolUse"]
+    assert merged["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == "other-tool"
+    assert len(merged["hooks"]["PreToolUse"]) == 2
+
+
+def test_merge_hooks_replaces_only_the_goalanchor_entries() -> None:
+    command = f'"C:/plugin/scripts/{paths.MARKER}-hook.cmd"'
+    current = {
+        "hooks": {
+            "PreToolUse": [
+                {"matcher": "^Bash$", "hooks": [{"type": "command", "command": command}]},
+                {"matcher": "^Edit$", "hooks": [{"type": "command", "command": "keep-me"}]},
+            ]
+        }
+    }
+    merged = install.merge_hooks(current, plugin.hook_events(plugin.hooks_config(command)))
+    commands = [
+        hook["command"] for entry in merged["hooks"]["PreToolUse"] for hook in entry["hooks"]
+    ]
+    assert commands.count(command) == 1
+    assert "keep-me" in commands
+
+
+def test_merge_hooks_rejects_a_non_object_hooks_value() -> None:
+    with pytest.raises(ValueError):
+        install.merge_hooks({"hooks": []}, plugin.hook_events(plugin.hooks_config(_hook_command())))
+
+
+# --------------------------------------------------------------------------
+# plugin manifest
+# --------------------------------------------------------------------------
+
+
+def test_the_plugin_manifest_follows_the_agent_plugins_schema() -> None:
+    value = plugin.manifest()
+    assert value["$schema"] == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+    assert value["name"] == "goalanchor"
+    assert re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?", value["name"])
+    assert ".." not in value["name"]
+    assert "--" not in value["name"]
+    assert isinstance(value["version"], str) and value["version"]
+    assert isinstance(value["description"], str) and value["description"]
+    assert set(value["author"]) <= {"name", "email", "url"}
+    assert all(isinstance(item, str) for item in value["keywords"])
+    # The gate is registered in settings.json only.  A second declaration in
+    # the package would run the gate twice once the host registers the plugin.
+    assert "hooks" not in value
+    assert "components" not in value
+    assert value["skills"] == ["./skills/goalanchor"]
+
+
+def test_the_plugin_hook_file_uses_the_host_shape() -> None:
+    value = plugin.hooks_config("run-me", matcher="^Bash$", timeout=30)
+    assert set(value) == {"hooks"}
+    entry = value["hooks"]["PreToolUse"][0]
+    assert entry["matcher"] == "^Bash$"
+    assert entry["hooks"] == [{"type": "command", "command": "run-me", "timeout": 30}]
+
+
+def test_the_plugin_mcp_declaration_follows_the_agent_plugins_schema() -> None:
+    value = plugin.mcp_config("python", env={"PYTHONPATH": "/src"})
+    assert set(value) == {"$schema", "mcpServers"}
+    assert value["$schema"] == "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+    server = value["mcpServers"]["goalanchor"]
+    assert server["type"] == "stdio"
+    assert set(server) <= {"type", "command", "args", "env", "cwd"}
+    assert server["command"] == "python"
+    assert server["env"] == {"PYTHONPATH": "/src"}
+    assert re.match(r"^(\./|\$\{PLUGIN_(ROOT|DATA)\}(/|$))", server["cwd"])
+
+
+def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
+    workspace: tuple[Path, Path],
+) -> None:
+    _home, project = workspace
+    plugin_dir = project / "plugins" / "goalanchor"
+    report = plugin.write_plugin(
+        plugin_dir,
+        python=sys.executable,
+        source_root=project,
+        project=project,
+        grants=paths.default_grants_path(project),
+        enforcement="enforce",
+        skill_source=None,
+    )
+    assert (plugin_dir / ".codebuddy-plugin" / "plugin.json").is_file()
+    assert (plugin_dir / "mcp.json").is_file()
+    assert (plugin_dir / "scripts" / plugin.hook_script_name()).is_file()
+    manifest = json.loads((plugin_dir / ".codebuddy-plugin" / "plugin.json").read_text("utf-8"))
+    assert manifest["name"] == "goalanchor"
+    # The package ships no hook declaration; settings.json owns the gate.
+    assert not (plugin_dir / "hooks" / "hooks.json").exists()
+    assert "hooks" not in manifest
+    assert "components" not in manifest
+    assert report["skill_copied"] is False
+
+
+# --------------------------------------------------------------------------
+# install / verify / uninstall
+# --------------------------------------------------------------------------
+
+
+def test_install_dry_run_writes_nothing(workspace: tuple[Path, Path]) -> None:
+    home, project = workspace
+    report = install.install(scope="user", project=project, home=home, dry_run=True)
+    assert report["dry_run"] is True
+    assert not (home / CONFIG_DIR_NAME / "settings.json").exists()
+    assert not (home / CONFIG_DIR_NAME / "plugins").exists()
+    assert not (home / CONFIG_DIR_NAME / "skills").exists()
+
+
+def test_install_writes_the_settings_hook_and_is_idempotent(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+    settings = home / CONFIG_DIR_NAME / "settings.json"
+    assert settings.is_file()
+    first = settings.read_text(encoding="utf-8")
+    payload = json.loads(first)
+    assert len(payload["hooks"]["PreToolUse"]) == 1
+    command = payload["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert paths.MARKER in command
+    assert payload["hooks"]["PreToolUse"][0]["matcher"] == plugin.DEFAULT_MATCHER
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+    assert settings.read_text(encoding="utf-8") == first
+
+
+def test_install_keeps_the_other_settings_entries(workspace: tuple[Path, Path]) -> None:
+    home, project = workspace
+    settings = home / CONFIG_DIR_NAME / "settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps(
+            {
+                "model": "keep-me",
+                "hooks": {
+                    "PostToolUse": [
+                        {"matcher": ".*", "hooks": [{"type": "command", "command": "other"}]}
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    install.install(scope="user", project=project, home=home)
+    payload = json.loads(settings.read_text(encoding="utf-8"))
+    assert payload["model"] == "keep-me"
+    assert payload["hooks"]["PostToolUse"][0]["hooks"][0]["command"] == "other"
+    assert len(payload["hooks"]["PreToolUse"]) == 1
+
+
+def test_install_without_the_plugin_still_writes_a_runnable_launcher(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The settings.json command must name a script that exists.
+
+    The host fails the spawn when the command is missing and then blocks
+    every mutating tool call, so the launcher is written even when the
+    plugin package itself is skipped.
+    """
+
+    home, project = workspace
+    install.install(
+        scope="user",
+        project=project,
+        home=home,
+        enforcement="enforce",
+        with_plugin=False,
+        skill_scopes=("user",),
+        with_mcp=False,
+    )
+    settings = home / CONFIG_DIR_NAME / "settings.json"
+    payload = json.loads(settings.read_text(encoding="utf-8"))
+    command = payload["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert Path(command.strip('"')).is_file()
+
+
+def test_the_user_config_root_follows_only_the_host_environment(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runtime ignores CODEBUDDY_CONFIG_DIR for this product."""
+
+    home, _project = workspace
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CODEBUDDY_CONFIG_DIR", str(home / "codebuddy"))
+    assert paths.user_config_root() == home / CONFIG_DIR_NAME
+    monkeypatch.setenv("WORKBUDDY_CONFIG_DIR", str(home / "workbuddy"))
+    assert paths.user_config_root() == home / "workbuddy"
+
+
+def test_install_places_the_skill_in_the_native_roots(workspace: tuple[Path, Path]) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+    user_skill = home / CONFIG_DIR_NAME / "skills" / SKILL_ID / "SKILL.md"
+    project_skill = project / CONFIG_DIR_NAME / "skills" / SKILL_ID / "SKILL.md"
+    assert user_skill.is_file()
+    assert project_skill.is_file()
+    assert "name: goalanchor" in user_skill.read_text(encoding="utf-8")
+
+
+def test_install_registers_the_mcp_server_and_keeps_other_servers(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    mcp = home / CONFIG_DIR_NAME / "mcp.json"
+    mcp.parent.mkdir(parents=True, exist_ok=True)
+    mcp.write_text(
+        json.dumps({"mcpServers": {"magpie": {"type": "http", "url": "http://127.0.0.1/hub"}}}),
+        encoding="utf-8",
+    )
+    install.install(scope="user", project=project, home=home)
+    payload = json.loads(mcp.read_text(encoding="utf-8"))
+    assert set(payload["mcpServers"]) == {"magpie", "goalanchor"}
+    assert payload["mcpServers"]["magpie"]["url"] == "http://127.0.0.1/hub"
+    assert payload["mcpServers"]["goalanchor"]["args"] == ["-m", "goalanchor.mcp_server"]
+
+
+def test_install_refuses_to_write_through_a_symlinked_skill_destination(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    shared = home / "shared-library" / SKILL_ID
+    shutil.copytree(Path(__file__).resolve().parents[1] / "skills" / SKILL_ID, shared)
+    (shared / "shared-marker.txt").write_text("shared", encoding="utf-8")
+    link = home / CONFIG_DIR_NAME / "skills" / SKILL_ID
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not allow directory symlinks")
+
+    with pytest.raises(FileExistsError, match="symlink"):
+        install.install(scope="user", project=project, home=home, skill_scopes=("user",))
+
+    assert link.is_symlink()
+    assert (shared / "shared-marker.txt").is_file()
+
+
+def test_verify_reports_the_installed_state(workspace: tuple[Path, Path]) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+    report = install.verify(scope="user", project=project, home=home)
+    assert report["ok"] is True
+    assert report["goalanchor_hook_entries"] == 1
+    assert report["manifest"]["name"] == "goalanchor"
+    assert report["plugin_skill_exists"] is True
+
+
+def test_uninstall_removes_only_the_goalanchor_entries(workspace: tuple[Path, Path]) -> None:
+    home, project = workspace
+    settings = home / CONFIG_DIR_NAME / "settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps(
+            {
+                "model": "keep-me",
+                "hooks": {
+                    "PostToolUse": [
+                        {"matcher": ".*", "hooks": [{"type": "command", "command": "other"}]}
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    install.install(scope="user", project=project, home=home)
+    install.uninstall(scope="user", project=project, home=home)
+    payload = json.loads(settings.read_text(encoding="utf-8"))
+    assert payload["model"] == "keep-me"
+    assert payload["hooks"]["PostToolUse"][0]["hooks"][0]["command"] == "other"
+    assert "PreToolUse" not in payload.get("hooks", {})
+
+
+def test_uninstall_removes_the_mcp_server_from_both_scopes(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The MCP server is registered in one scope but removed from both."""
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home, mcp_scope="project")
+    project_mcp = project / CONFIG_DIR_NAME / "mcp.json"
+    user_mcp = home / CONFIG_DIR_NAME / "mcp.json"
+    assert "goalanchor" in json.loads(project_mcp.read_text(encoding="utf-8"))["mcpServers"]
+    install.uninstall(scope="user", project=project, home=home)
+    assert "goalanchor" not in json.loads(project_mcp.read_text(encoding="utf-8"))["mcpServers"]
+    assert not user_mcp.exists() or "goalanchor" not in json.loads(
+        user_mcp.read_text(encoding="utf-8")
+    ).get("mcpServers", {})
+
+
+def test_uninstall_refuses_a_foreign_plugin_directory(workspace: tuple[Path, Path]) -> None:
+    home, project = workspace
+    foreign = home / CONFIG_DIR_NAME / "plugins" / "goalanchor" / ".codebuddy-plugin"
+    foreign.mkdir(parents=True)
+    (foreign / "plugin.json").write_text(json.dumps({"name": "someone-else"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a GoalAnchor plugin"):
+        install.uninstall(scope="user", project=project, home=home)
+
+
+# --------------------------------------------------------------------------
+# command line
+# --------------------------------------------------------------------------
+
+
+def test_the_cli_installs_and_verifies(workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    home, project = workspace
+    code = cli.main(
+        ["install", "--scope", "user", "--project-root", str(project), "--home", str(home)]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "user"
+
+    code = cli.main(
+        ["verify", "--scope", "user", "--project-root", str(project), "--home", str(home)]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert json.loads(captured.out)["ok"] is True
+
+
+def test_the_cli_reports_a_missing_install(
+    workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    home, project = workspace
+    code = cli.main(
+        ["verify", "--scope", "user", "--project-root", str(project), "--home", str(home)]
+    )
+    assert code == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_the_cli_reports_a_refused_symlink(workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    home, project = workspace
+    shared = home / "shared-library" / SKILL_ID
+    shutil.copytree(Path(__file__).resolve().parents[1] / "skills" / SKILL_ID, shared)
+    link = home / CONFIG_DIR_NAME / "skills" / SKILL_ID
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not allow directory symlinks")
+    code = cli.main(
+        ["install", "--scope", "user", "--project-root", str(project), "--home", str(home)]
+    )
+    assert code == 2
+    assert "symlink" in capsys.readouterr().err
+
+
+def test_the_hook_module_can_be_started_as_a_process(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The runner reads one event on stdin and writes one object on stdout."""
+
+    _home, project = workspace
+    event = _event("Bash", {"command": "echo ok"})
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "goalanchor._workbuddy.hook",
+            "--enforcement",
+            "enforce",
+        ],
+        input=json.dumps(event),
+        capture_output=True,
+        text=True,
+        cwd=str(project),
+        check=False,
+    )
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["allowed"] is False
+    assert result.stderr == ""

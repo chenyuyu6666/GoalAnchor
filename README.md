@@ -376,7 +376,7 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 
 四个内置调度器都通过 **stdin** 传入提示词，避免 Windows `cmd.exe` 破坏多行参数，并绕开命令行长度上限。使用前需自行安装并登录对应 CLI，GoalAnchor 不安装它们，也不管理其凭据。
 
-### 二、仅 Skill 接入的宿主
+### 二、Skill 与宿主原生插件接入的宿主
 
 这些应用可以安装并使用 GoalAnchor Skill，但没有内置调度器。需要独立审核时，可让宿主用自己的子 Agent 机制拉起，或配置自定义命令桥接。
 
@@ -387,6 +387,9 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 | **Pi CLI** | Pi 的终端 Agent | `--target pi`（用户 `~/.pi/agent`，项目 `.pi/skills`） | Skill 宿主；无内置调度 | 仅 Skill |
 | **DeepSeek Harness (DSH)** | DeepSeek 的 Agent harness | `--target dsh`（`DSH_HOME` 或 `~/.dsh`；项目 `.dsh/skills`） | Skill 宿主；审核执行需自定义桥接 | 仅 Skill |
 | **Zcode** | Zcode Agent 环境 | `--target zcode --destination <Skill 根目录>`；原生发现路径由宿主配置，必须显式指定 | Skill 宿主；调度需自定义接入 | 仅 Skill（需显式目录） |
+| **WorkBuddy** | 桌面 AI Agent 应用 | `python -m goalanchor workbuddy install --scope user`：写入 Skill、`.codebuddy-plugin` 插件包、`settings.json` 的 `PreToolUse` hook 与 MCP | Skill 宿主 + plugin hooks + MCP；`PreToolUse` 可要求 `goalanchor_preflight` 一次性授权；审核执行需自定义桥接 | Skill + plugin hooks + MCP（原生强制 `LIMITED`，默认 audit） |
+| **MiniMax Code** | 终端 / 桌面编码 Agent | `python -m goalanchor minimax install --scope user`：写入 `~/.minimax/plugins/goalanchor` 插件包、`~/.minimax/hooks.json`、`agents/mavis/skills` 与 MCP | 同上 | Skill + plugin hooks + MCP（原生强制 `LIMITED`，默认 audit） |
+| **StepCode** | StepCode Agent 环境 | `python -m goalanchor stepcode install --scope user`：写入 `step.plugin.json` 插件包、`agent/agents/*.md` 三个审核子代理、`agent/extensions/goalanchor-guard.mjs` 拦截扩展与 MCP | Skill 宿主 + plugin + 原生审核子代理 + 扩展级工具拦截 | Skill + plugin + 原生子代理 + 扩展拦截（`extension` 模式 `LIMITED`，默认 audit） |
 | **Agent Skills 通用目录** | 兼容 Agent Skills 规范的共享落盘位置 | `--target agents`（用户 `~/.agents`，项目 `.agents/skills`） | 通用文件位置；Agent 调度由使用它的宿主提供 | 仅文件放置 |
 
 **Pi CLI 与 PI-Desktop 是两个不同产品**：前者是终端 Agent，用 `--target pi` 安装 Skill；后者是桌面应用，必须构建独立插件。
@@ -394,6 +397,8 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 **Antigravity 与 Gemini CLI 的 Skill 根目录不同**：Antigravity 全局使用 `~/.gemini/config/skills`，Gemini CLI 使用 `~/.gemini/skills`；项目级都使用 `.agents/skills`。`--target antigravity` 只会写入前者，不会修改 Gemini CLI 的目录。
 
 **外层 IDE 工作区**：如果 IDE 打开的是外层目录、而 Git/Python 仓库在子目录，安装命令加 `--workspace-root <外层目录>`；安装器会同时写外层 `.agents/plugins/goalanchor/` 与 `.agents/skills/goalanchor/`，`verify` 也要带同样的参数。
+
+**WorkBuddy / MiniMax Code / StepCode 的原生接入**：这三个宿主各有自己的强制面，GoalAnchor 直接用宿主自己的机制拦截工具调用，而不是只放 Skill。`python -m goalanchor workbuddy install --scope user` 写 WorkBuddy 的 `settings.json`（`PreToolUse` hook）与 `.codebuddy-plugin/plugin.json` 插件包；`python -m goalanchor minimax install --scope user` 写 MiniMax Code 的 `~/.minimax/hooks.json`（需 `"enabled": true`）与 `.minimax-plugin/plugin.json` 插件包；`python -m goalanchor stepcode install --scope user` 写 StepCode 的 `step.plugin.json` 插件包、`~/.stepcode/agent/agents/*.md` 三个审核子代理与 `~/.stepcode/agent/extensions/goalanchor-guard.mjs` 拦截扩展。三者默认 `--enforcement audit`（只记录、不拦截），确认宿主行为符合预期后再改 `--enforcement enforce`。一次性授权由 `goalanchor_preflight` 写入**按宿主分开**的授权库（`host` 参数），宿主 hook 只消费一次，用完即失效。`python -m goalanchor mcp --target workbuddy|minimax|stepcode` 仍可单独把只读 MCP server（`goalanchor_gate` / `goalanchor_preflight` / `goalanchor_capabilities`）合并进宿主原生配置，宿主已有的 `magpie`、`node_repl` 等条目原样保留；写入是原子的，旧文件留 `.bak`，重复执行结果不变。
 
 ### 三、桌面插件：PI-Desktop
 
@@ -457,6 +462,7 @@ GoalAnchor 本身不是 Agent，也不提供模型。它以三种形态接入外
 |---|---|
 | Skill + 内置调度 + 受控回调 | 可安装 Skill、可被 `review-cycle` 调用，并额外支持宿主 App Server 的受控事件回调；原生强制仍为 `LIMITED` |
 | Skill + 内置调度 | 可安装 Skill，也可被 `review-cycle` 直接调用 |
+| Skill + plugin hooks + MCP（原生强制 `LIMITED`） | 宿主自己有工具调用拦截面：GoalAnchor 注册 `PreToolUse` hook 或拦截扩展，没有一次性授权的变更类调用会被宿主拒绝 |
 | 仅 Skill | 只能放置 Skill 文件；审核执行需宿主原生子 Agent 或自定义桥接 |
 | 仅文件放置 | 只提供目录位置，不代表该宿主存在可用的 Agent 运行时 |
 

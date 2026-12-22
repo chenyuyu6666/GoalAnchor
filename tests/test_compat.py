@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from goalanchor.compat import (
     install_skill,
     main,
     resolve_destination,
+    uninstall_skill,
     validate_skill_directory,
 )
 
@@ -33,6 +35,9 @@ def test_supported_hosts_have_explicit_project_and_user_mapping() -> None:
         "pi",
         "zcode",
         "custom",
+        "workbuddy",
+        "minimax",
+        "stepcode",
     } <= set(HOSTS)
     for spec in HOSTS.values():
         assert spec.name
@@ -113,6 +118,28 @@ def test_project_destinations_are_host_specific(tmp_path: Path) -> None:
     )
     assert resolve_destination("pi", scope="project", project_root=project) == (
         project / ".pi" / "skills" / SKILL_ID
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "user_dir", "project_dir"),
+    [
+        ("workbuddy", ".workbuddy", (".workbuddy", "skills")),
+        ("minimax", ".minimax", (".minimax", "skills")),
+        ("stepcode", ".stepcode", (".stepcode", "skills")),
+    ],
+)
+def test_new_host_targets_project_their_own_skill_root(
+    tmp_path: Path, target: str, user_dir: str, project_dir: tuple[str, ...]
+) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "repo"
+
+    assert resolve_destination(target, scope="user", home=home, environ={}) == (
+        home / user_dir / "skills" / SKILL_ID
+    )
+    assert resolve_destination(target, scope="project", project_root=project) == (
+        project.joinpath(*project_dir) / SKILL_ID
     )
 
 
@@ -255,6 +282,23 @@ def test_cli_dry_run_uses_machine_readable_exit_code(tmp_path: Path, capsys) -> 
     assert '"dry_run": true' in capsys.readouterr().out
 
 
+def test_cli_mcp_registration_reports_the_host_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    exit_code = main(["mcp", "--target", "workbuddy", "--dry-run", "--json"])
+
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target"] == "workbuddy"
+    assert payload["dry_run"] is True
+    assert payload["config_path"] == str(tmp_path / ".workbuddy" / "mcp.json")
+    # A dry run never touches the host configuration.
+    assert not (tmp_path / ".workbuddy").exists()
+
+
 def test_cli_reports_invalid_install_without_traceback(tmp_path: Path, capsys) -> None:
     exit_code = main(
         [
@@ -271,3 +315,125 @@ def test_cli_reports_invalid_install_without_traceback(tmp_path: Path, capsys) -
     )
     assert exit_code == 2
     assert "could not find SKILL.md" in capsys.readouterr().err
+
+
+def _linked_destination(tmp_path: Path) -> tuple[Path, Path]:
+    """Create a shared library directory plus a symlink that points at it."""
+
+    shared = tmp_path / "shared" / SKILL_ID
+    shutil.copytree(SOURCE, shared)
+    (shared / "shared-marker.txt").write_text("shared", encoding="utf-8")
+    link = tmp_path / "skills" / SKILL_ID
+    link.parent.mkdir(parents=True)
+    link.symlink_to(shared, target_is_directory=True)
+    return link, shared
+
+
+def test_install_refuses_to_write_through_a_symlinked_destination(tmp_path: Path) -> None:
+    link, shared = _linked_destination(tmp_path)
+
+    with pytest.raises(FileExistsError, match="symlink"):
+        install_skill("custom", source=SOURCE, destination=link.parent, home=tmp_path)
+
+    # Neither the link nor the directory it points at may be touched.
+    assert link.is_symlink()
+    assert (shared / "shared-marker.txt").is_file()
+
+
+def test_replace_link_swaps_the_link_for_a_goalanchor_owned_copy(tmp_path: Path) -> None:
+    link, shared = _linked_destination(tmp_path)
+
+    result = install_skill(
+        "custom",
+        source=SOURCE,
+        destination=link.parent,
+        home=tmp_path,
+        replace_link=True,
+    )
+
+    assert not link.is_symlink()
+    assert link.is_dir()
+    assert (link / "SKILL.md").is_file()
+    assert Path(str(result["replaced_symlink"]).replace("\\\\?\\", "")) == shared
+    # The shared library keeps its own content.
+    assert (shared / "shared-marker.txt").is_file()
+    assert validate_skill_directory(link)["skill_id"] == SKILL_ID
+
+
+def test_install_dry_run_reports_the_link_without_touching_it(tmp_path: Path) -> None:
+    link, shared = _linked_destination(tmp_path)
+
+    result = install_skill(
+        "custom",
+        source=SOURCE,
+        destination=link.parent,
+        home=tmp_path,
+        replace_link=True,
+        dry_run=True,
+    )
+
+    assert result["dry_run"] is True
+    assert Path(str(result["replaced_symlink"]).replace("\\\\?\\", "")) == shared
+    assert link.is_symlink()
+    assert (shared / "shared-marker.txt").is_file()
+
+
+def test_check_reports_whether_the_install_is_owned(tmp_path: Path) -> None:
+    link, _ = _linked_destination(tmp_path)
+
+    linked_report = check_install("custom", source=SOURCE, destination=link.parent, home=tmp_path)
+    assert linked_report["owned"] is False
+    assert linked_report["link_target"] is not None
+
+    install_skill("custom", source=SOURCE, destination=link.parent, home=tmp_path, replace_link=True)
+    owned_report = check_install("custom", source=SOURCE, destination=link.parent, home=tmp_path)
+    assert owned_report["owned"] is True
+    assert owned_report["link_target"] is None
+
+
+def test_uninstall_removes_an_owned_install_and_refuses_a_link(tmp_path: Path) -> None:
+    link, shared = _linked_destination(tmp_path)
+
+    with pytest.raises(ValueError, match="symlink"):
+        uninstall_skill("custom", destination=link.parent, home=tmp_path)
+
+    install_skill("custom", source=SOURCE, destination=link.parent, home=tmp_path, replace_link=True)
+    result = uninstall_skill("custom", destination=link.parent, home=tmp_path)
+
+    assert result["removed"] is True
+    assert not link.exists()
+    assert (shared / "shared-marker.txt").is_file()
+
+
+def test_uninstall_reports_a_missing_install_instead_of_failing(tmp_path: Path) -> None:
+    result = uninstall_skill("custom", destination=tmp_path / "skills", home=tmp_path)
+
+    assert result["removed"] is False
+    assert result["reason"] == "not installed"
+
+
+def test_uninstall_dry_run_keeps_the_install(tmp_path: Path) -> None:
+    install_skill("custom", source=SOURCE, destination=tmp_path / "skills", home=tmp_path)
+
+    result = uninstall_skill("custom", destination=tmp_path / "skills", home=tmp_path, dry_run=True)
+
+    assert result["removed"] is False
+    assert (tmp_path / "skills" / SKILL_ID / "SKILL.md").is_file()
+
+
+def test_cli_exposes_uninstall_and_replace_link(tmp_path: Path, capsys) -> None:
+    exit_code = main(
+        [
+            "uninstall",
+            "--target",
+            "custom",
+            "--destination",
+            str(tmp_path / "skills"),
+            "--json",
+        ]
+    )
+
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["removed"] is False
+    assert payload["reason"] == "not installed"
