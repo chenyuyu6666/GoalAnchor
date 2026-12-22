@@ -3,8 +3,9 @@
 WorkBuddy keeps its configuration in one directory whose name starts with a
 dot: ``%USERPROFILE%\\.workbuddy`` for the user scope and
 ``<cwd>\\.workbuddy`` for the project scope.  The application exports
-``CODEBUDDY_CONFIG_DIR`` / ``WORKBUDDY_CONFIG_DIR`` to that directory, so an
-environment override always wins over the home-relative default.
+``WORKBUDDY_CONFIG_DIR`` to that directory, so that environment override wins
+over the home-relative default.  ``CODEBUDDY_CONFIG_DIR`` belongs to the
+CodeBuddy CLI and is deliberately not followed.
 
 Only the paths WorkBuddy is documented to read are resolved here.  Nothing in
 this module creates a directory, and nothing outside the roots it returns is
@@ -64,9 +65,9 @@ def project_root(start: str | Path | None = None) -> Path:
 def user_config_root(home: str | Path | None = None) -> Path:
     """Return the user-scope WorkBuddy configuration root.
 
-    An explicit *home* wins, then ``CODEBUDDY_CONFIG_DIR`` /
-    ``WORKBUDDY_CONFIG_DIR`` when the application exports them, and finally
-    the home-relative ``.workbuddy`` directory.
+    An explicit *home* wins, then ``WORKBUDDY_CONFIG_DIR`` when the
+    application exports it, and finally the home-relative ``.workbuddy``
+    directory.
     """
 
     if home is not None:

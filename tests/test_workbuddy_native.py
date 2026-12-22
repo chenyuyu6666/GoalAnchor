@@ -349,13 +349,10 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
         python=sys.executable,
         source_root=project,
         project=project,
-        grants=paths.default_grants_path(project),
-        enforcement="enforce",
         skill_source=None,
     )
     assert (plugin_dir / ".codebuddy-plugin" / "plugin.json").is_file()
     assert (plugin_dir / "mcp.json").is_file()
-    assert (plugin_dir / "scripts" / plugin.hook_script_name()).is_file()
     manifest = json.loads((plugin_dir / ".codebuddy-plugin" / "plugin.json").read_text("utf-8"))
     assert manifest["name"] == "goalanchor"
     # The package ships no hook declaration; settings.json owns the gate.
@@ -363,6 +360,88 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
     assert "hooks" not in manifest
     assert "components" not in manifest
     assert report["skill_copied"] is False
+    # The package carries no launcher either: the gate runs from the launcher
+    # outside the package, which a host plugin manager may remove.
+    assert not (plugin_dir / "scripts" / plugin.hook_script_name()).exists()
+    assert not (plugin_dir / "scripts" / plugin.mcp_script_name()).exists()
+
+
+def test_install_rewrites_the_launcher_when_the_enforcement_mode_changes(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The documented rollout starts in audit mode and switches to enforce.
+
+    The launcher carries the mode, so an installer that only writes it once
+    would keep the mode of the first install for ever.
+    """
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home, enforcement="audit")
+    launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
+    assert "--enforcement audit" in launcher.read_text(encoding="utf-8")
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+    assert "--enforcement enforce" in launcher.read_text(encoding="utf-8")
+
+
+def test_the_launcher_does_not_pin_the_install_time_project(
+    workspace: tuple[Path, Path],
+) -> None:
+    """One user scope installation has to serve every project.
+
+    The grant store the MCP server writes to is the one below the project
+    the session runs in, so a launcher that pinned the install-time project
+    would make the gate read a store the grants are never written to.
+    """
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    body = (home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()).read_text(
+        encoding="utf-8"
+    )
+    assert "GOALANCHOR_WORKBUDDY_ROOT" not in body
+    assert "GOALANCHOR_WORKBUDDY_GRANTS" not in body
+    assert str(paths.default_grants_path(project)) not in body
+
+
+def test_the_gate_reads_the_grant_store_of_the_project_the_session_runs_in(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The store is resolved from the ``cwd`` of the event, not from the
+    project the installer ran in."""
+
+    home, project = workspace
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    _grants.issue(
+        paths.default_grants_path(other),
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+    event = _event("Bash", {"command": "echo ok"}, cwd=str(other))
+
+    _code, payload, _out = _run_hook(monkeypatch, capsys, event, ["--enforcement", "enforce"])
+
+    assert payload["allowed"] is True
+    assert payload["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+
+def test_verify_does_not_report_a_hook_file_that_is_never_written(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+
+    report = install.verify(scope="user", project=project, home=home)
+
+    assert "plugin_hooks" not in report
+    assert "plugin_hooks_exists" not in report
 
 
 # --------------------------------------------------------------------------
@@ -574,6 +653,32 @@ def test_uninstall_refuses_a_foreign_plugin_directory(workspace: tuple[Path, Pat
 # --------------------------------------------------------------------------
 # command line
 # --------------------------------------------------------------------------
+
+
+def test_the_default_scope_is_the_user_scope(
+    workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The host reads hooks from the user scope, so the default install must land there.
+
+    A project-scope install is not what the host loads, and the CLI's own
+    ``verify``/``uninstall`` have to look at the same scope the install wrote.
+    """
+
+    home, project = workspace
+    code = cli.main(["install", "--project-root", str(project), "--home", str(home)])
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "user"
+    document = json.loads(paths.settings_path(scope="user", home=home).read_text(encoding="utf-8"))
+    assert "PreToolUse" in document["hooks"]
+
+    code = cli.main(["verify", "--project-root", str(project), "--home", str(home)])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+    code = cli.main(["uninstall", "--project-root", str(project), "--home", str(home)])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["scope"] == "user"
 
 
 def test_the_cli_installs_and_verifies(workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:

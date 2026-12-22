@@ -27,7 +27,8 @@
     （`pi.on('tool_call')` 返回 `{block:true}` 即被宿主拒绝）与 `config.toml` 的
     `[mcp_servers.goalanchor]`。
   - 三个安装器默认 `--enforcement audit`（只记录不拦截），确认宿主行为后再切 `enforce`；
-    只读工具永远放行，未知工具按变更类 fail-closed。
+    只读工具永远放行。未知工具是否按变更类处理按宿主不同：StepCode fail-closed，WorkBuddy 与
+    MiniMax Code 交给宿主自身的权限系统（这两个宿主的工具面无法在本机复核）。
   - 强制等级按宿主契约登记：WorkBuddy/MiniMax Code 的 `hooks` 模式为 `LIMITED`，
     StepCode 的 `extension` 模式为 `LIMITED`；真实会话中的宿主拒绝事件尚未采集。
 - 新增 `goalanchor install --target <host>` 的 `--replace-link` 与 `goalanchor uninstall
@@ -113,6 +114,43 @@
 
 ### Fixed
 
+- **StepCode 门控不再拦死自己的授权签发方**：扩展此前对 `{find, grep, ls, read}` 之外的工具一律
+  fail-closed，而 StepCode 把 MCP 工具暴露为 `<server>__<tool>`，于是
+  `goalanchor__goalanchor_preflight` 本身被拦——签发授权的那一次调用无法执行，授权流程永远无法开始，
+  每一个变更类调用都被判成"没有一次性授权"。GoalAnchor 自己的 MCP 工具现在豁免门控
+  （`goalanchor/_stepcode/guard.py`），扩展与 Python 判定共用同一份前缀表。
+- **StepCode 补上 `--enforcement`**：此前 `goalanchor/_stepcode/` 下没有任何 `enforcement` 字样，
+  `python -m goalanchor stepcode install --scope user` 装上去的是一个**永久硬拦**且没有关闭开关的
+  门控，文档所写的"先 audit 再 enforce"在宿主上无法执行。现在三个宿主一致支持
+  `--enforcement audit|enforce|off`，出厂默认 `audit`；audit 模式只记录不消费授权
+  （新增 `goalanchor/_grants.peek()`），并写入 `.goalanchor/stepcode/audit.jsonl`。
+- **StepCode 的授权库不再冻结在安装期**：扩展此前把安装时的绝对授权库路径写死进源码，而
+  `goalanchor_preflight` 按自己的 `cwd` 写库，换项目后签发与消费指向两个库。现在扩展不写死路径，
+  由守卫子进程按工作目录解析，与 MCP server 的解析规则一致。
+- **WorkBuddy 的 `--enforcement` 切换立即生效**：启动器此前只在文件不存在时写一次，于是
+  `install(--enforcement audit)` 之后再 `install(--enforcement enforce)` 仍是 audit（实测
+  `LAUNCHER REWRITTEN: False`）。现在每次安装都重写启动器，文档所写的切换步骤才成立。
+- **WorkBuddy 启动器不再钉死安装期项目与授权库**：启动器此前导出
+  `GOALANCHOR_WORKBUDDY_ROOT` 与 `GOALANCHOR_WORKBUDDY_GRANTS`，把安装时的项目根与授权库路径写死，
+  换到别的项目后门控读的是一个 `goalanchor_preflight` 从不写入的库，于是每一次变更类调用都被拒。
+  现在启动器只固定 enforcement 模式，项目根与授权库由门控依据事件里的 `cwd` 解析。
+- **WorkBuddy 插件包不再携带第二份门控启动器**：插件包里的 `scripts/goalanchor-*-hook.cmd` 会
+  独立变旧（自带一份 `--enforcement`），与"插件包只承载 Skill 与 MCP 声明"的约定矛盾。现在插件包
+  不再写启动器，门控启动器只存在于插件包之外。
+- **MiniMax Code 的出厂 `--enforcement` 默认值改为 `audit`**：此前 CLI、安装器与 hook 的默认值都是
+  `enforce`，与 README/AGENT-COMPATIBILITY 所写"三个宿主默认 audit"不符；该宿主上尚未观察到一次
+  真实会话的宿主拒绝，默认值现与另外两个宿主一致。
+- **MiniMax Code 的门控覆盖到 MCP 工具调用**：门控此前只认 `bash|write|edit|memory|todowrite`，
+  其余工具归为 unknown 并放行，于是宿主侧的 MCP 执行器 `mcp_invoke`（以及 `mcp__<server>__<tool>`
+  形式）完全不受门控约束。现在 MCP 工具调用按变更类处理，`matcher` 相应扩到
+  `bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+`；GoalAnchor 自己的 MCP 工具仍然豁免，
+  否则签发授权的调用会被自己拦死。豁免只看承载 server/tool 名的字段，自由文本参数里提到
+  goalanchor 不会解锁门控。
+- `verify` 不再报告从未被写出的 `plugin_hooks` / `plugin_hooks_exists`：这两个字段描述
+  `hooks/hooks.json`，而插件包按约定不写它，字段恒为 false，读起来像安装坏了。
+- `goalanchor/_workbuddy/paths.py` 与 `install.py` 的模块注释与实际行为对齐：
+  只跟随 `WORKBUDDY_CONFIG_DIR`（`CODEBUDDY_CONFIG_DIR` 属于 CodeBuddy CLI，刻意不跟随），
+  显式 `home` 参数优先于环境变量；插件包不写 `hooks/hooks.json`。
 - 仲裁者提示词不再要求填写 `findings`（PR #64）：仲裁者的结果结构只有 `summary`/`rationale`，并没有
   `findings` 字段，而共用的字段规则会要求 verdict 为 WARN/FAIL 时给出非空 `findings`。ZCode
   桥接按字段集合严格校验，模型一旦照提示多给 `findings`，整轮评审就以「role result has missing

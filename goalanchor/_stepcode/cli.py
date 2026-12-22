@@ -30,6 +30,12 @@ def _parser() -> argparse.ArgumentParser:
         if name == "install":
             sub.add_argument("--source", type=Path, help="skill source directory")
             sub.add_argument("--python", help="interpreter that starts the MCP server")
+            sub.add_argument(
+                "--enforcement",
+                choices=("audit", "enforce", "off"),
+                default="audit",
+                help="audit records the decisions, enforce blocks without a grant",
+            )
             sub.add_argument("--no-guard", action="store_true")
             sub.add_argument("--no-agents", action="store_true")
             sub.add_argument("--no-plugin", action="store_true")
@@ -50,6 +56,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 home=args.home,
                 skill_source=args.source,
                 python=args.python,
+                enforcement=args.enforcement,
                 with_guard=not args.no_guard,
                 with_agents=not args.no_agents,
                 with_plugin=not args.no_plugin,

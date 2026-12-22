@@ -10,9 +10,9 @@ nothing else.  Three artefacts are produced.
     GoalAnchor's own entry.
 
 The plugin package
-    A directory with a ``.codebuddy-plugin/plugin.json`` manifest, the
-    plugin's own ``hooks/hooks.json``, an MCP declaration and a copy of the
-    portable skill.
+    A directory with a ``.codebuddy-plugin/plugin.json`` manifest, an MCP
+    declaration and a copy of the portable skill.  It carries no hook
+    declaration: the gate runs from ``settings.json``.
 
 The native skill roots
     The portable skill is copied into the user and project ``skills`` roots
@@ -49,7 +49,6 @@ from .paths import (
 )
 from .plugin import (
     DEFAULT_MATCHER,
-    HOOKS_FILE,
     MANIFEST_DIR,
     MANIFEST_FILE,
     MCP_FILE,
@@ -190,7 +189,7 @@ def _install_skill(
 
 def install(
     *,
-    scope: str = "project",
+    scope: str = "user",
     project: str | Path | None = None,
     home: str | Path | None = None,
     enforcement: str = "audit",
@@ -259,11 +258,8 @@ def install(
             python=python,
             source_root=source_root,
             project=root,
-            grants=grants,
-            enforcement=enforcement,
             matcher=matcher,
             skill_source=compat.find_skill_source() if with_skill else None,
-            timeout=timeout,
         )
         report["plugin_registry"] = {
             "path": str(plugin_dir.parent / "installed_plugins.json"),
@@ -282,17 +278,19 @@ def install(
     # user hook file stays, and a missing command makes the host block *every*
     # mutating tool call.
     launcher = config / "goalanchor" / hook_script_name()
-    if not launcher.is_file():
-        write_text(
-            launcher,
-            hook_launcher(
-                python=python,
-                source_root=source_root,
-                project=root,
-                grants=grants,
-                enforcement=enforcement,
-            ),
-        )
+    # The launcher is rewritten on every install: it carries the enforcement
+    # mode, and a launcher that was written once would keep the mode of the
+    # first install for ever.
+    write_text(
+        launcher,
+        hook_launcher(
+            python=python,
+            source_root=source_root,
+            project=root,
+            enforcement=enforcement,
+        ),
+    )
+    report["hook_launcher"] = str(launcher)
 
     if enforcement == "off":
         report["settings"] = {"status": "skipped", "reason": "enforcement is off"}
@@ -364,7 +362,7 @@ def _mcp_paths(root: Path, home: str | Path | None) -> list[Path]:
 
 def verify(
     *,
-    scope: str = "project",
+    scope: str = "user",
     project: str | Path | None = None,
     home: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -375,7 +373,6 @@ def verify(
     settings = config / "settings.json"
     plugin_dir = plugin_root(scope, project=root, home=home)
     manifest = plugin_dir / MANIFEST_DIR / MANIFEST_FILE
-    hooks_file = plugin_dir / HOOKS_FILE
     mcp_file = plugin_dir / MCP_FILE
     mcp_paths = _mcp_paths(root, home)
     mcp_path = mcp_paths[0]
@@ -391,8 +388,6 @@ def verify(
         "plugin_exists": plugin_dir.is_dir(),
         "plugin_manifest": str(manifest),
         "plugin_manifest_exists": manifest.is_file(),
-        "plugin_hooks": str(hooks_file),
-        "plugin_hooks_exists": hooks_file.is_file(),
         "plugin_mcp": str(mcp_file),
         "plugin_mcp_exists": mcp_file.is_file(),
         "plugin_skill": str(plugin_dir / SKILL_DIR / "SKILL.md"),
@@ -472,7 +467,7 @@ def verify(
 
 def uninstall(
     *,
-    scope: str = "project",
+    scope: str = "user",
     project: str | Path | None = None,
     home: str | Path | None = None,
     skill_scopes: Sequence[str] = ("user", "project"),

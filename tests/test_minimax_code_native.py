@@ -69,12 +69,65 @@ def test_tool_classification_follows_the_verified_minimax_tool_names() -> None:
     assert hook.classify("memory") == "mutating"
     assert hook.classify("todowrite") == "mutating"
     # An MCP tool call has to reach goalanchor_preflight, so it is not gated.
-    assert hook.classify("mcp__goalanchor__goalanchor_preflight") == "unknown"
+    assert hook.classify("mcp__goalanchor__goalanchor_preflight") == "read-only"
     assert hook.requires_grant("mcp__goalanchor__goalanchor_preflight") is False
     assert hook.requires_grant("read") is False
     assert hook.requires_grant("write") is True
-    # The gate only matches the verified mutating tools.
-    assert hook.GATE_MATCHER == "bash|edit|memory|todowrite|write"
+    # An MCP tool of another server may change the workspace, so it is gated.
+    assert hook.classify("mcp__magpie__web_search") == "read-only"
+    assert hook.classify("mcp__magpie__write_file") == "mutating"
+    assert hook.requires_grant("mcp__magpie__write_file") is True
+    # The generic MCP executor reaches every MCP tool, so it is gated too.
+    assert hook.classify("mcp_invoke") == "mutating"
+    assert hook.requires_grant("mcp_invoke") is True
+    # The gate matches the mutating tools and the MCP calls.
+    assert hook.GATE_MATCHER == "bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+"
+
+
+def test_the_grant_issuer_is_never_gated() -> None:
+    """The tool that issues the grants has to reach the MCP server.
+
+    Gating it would block the very call that authorises the next operation,
+    so no operation could ever be authorised.
+    """
+
+    assert hook.is_exempt("mcp__goalanchor__goalanchor_preflight", {}) is True
+    assert hook.is_exempt("mcp_invoke", {"server": "goalanchor"}) is True
+    assert hook.is_exempt("mcp_invoke", {"server": "goalanchor", "tool": "goalanchor_gate"}) is True
+    assert hook.is_exempt("mcp_invoke", {"name": "goalanchor_preflight"}) is True
+    # Another server is not exempt, and a free-text argument that mentions
+    # GoalAnchor must not unlock the gate.
+    assert hook.is_exempt("mcp_invoke", {"server": "magpie", "tool": "web_search"}) is False
+    assert hook.is_exempt("mcp_invoke", {"server": "magpie", "note": "goalanchor"}) is False
+
+
+def test_an_mcp_tool_call_needs_a_grant(tmp_path: Path) -> None:
+    store = tmp_path / "grants.sqlite3"
+    call = {"server": "magpie", "tool": "write_file", "arguments": {"path": "a.txt"}}
+    event = _event("mcp_invoke", call)
+
+    decision, reason = hook.decide(event, enforcement="enforce", store_paths=[store])
+
+    assert decision == "deny"
+    assert "goalanchor_preflight" in (reason or "")
+
+    issue(store, "sess-1", "model-1", [{"tool": "mcp_invoke", "input": call}])
+    decision, _reason = hook.decide(event, enforcement="enforce", store_paths=[store])
+
+    assert decision == "allow"
+
+
+def test_the_gate_defaults_to_audit_mode(tmp_path: Path) -> None:
+    """No host rejection has been observed on this host, so the shipped
+    default observes instead of blocking."""
+
+    store = tmp_path / "grants.sqlite3"
+    event = _event("write", {"path": "a.txt"})
+
+    decision, _reason = hook.decide(event, store_paths=[store])
+
+    assert decision == "allow"
+    assert hook._parser().parse_args([]).enforcement == "audit"
 
 
 def test_read_only_tools_are_never_blocked(tmp_path: Path) -> None:
@@ -285,7 +338,7 @@ def test_the_user_hooks_file_has_enabled_and_a_pretooluse_group(tmp_path: Path) 
     assert document["enabled"] is True
     groups = document["hooks"]["PreToolUse"]
     assert len(groups) == 1
-    assert groups[0]["matcher"] == "bash|edit|memory|todowrite|write"
+    assert groups[0]["matcher"] == "bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+"
     handler = groups[0]["hooks"][0]
     assert handler["type"] == "command"
     assert handler["name"] == "goalanchor-gate"

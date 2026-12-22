@@ -9,16 +9,16 @@ the legacy ``.claude-plugin`` directory names.
 The package this module writes is laid out the way the runtime reads it::
 
     <plugin>/.codebuddy-plugin/plugin.json   the manifest
-    <plugin>/hooks/hooks.json                 the plugin's own hook commands
     <plugin>/mcp.json                         the Agent Plugins MCP declaration
     <plugin>/skills/goalanchor/SKILL.md       a copy of the portable skill
-    <plugin>/scripts/goalanchor-hook.cmd      the PreToolUse gate launcher
 
-Two hook declarations are produced from the same source.  ``hooks/hooks.json``
-is the directory WorkBuddy scans for plugin hooks, and ``components.hooks`` in
-the manifest carries the same events for the manifest hook loader.  The
-manifest also points at ``hooks/hooks.json`` with the ``hooks`` key, which is
-how the shipped WorkBuddy plugins declare their hook file.
+The package carries no hook declaration and no launcher.  The gate runs from
+``settings.json`` and its launcher lives outside the package, in
+``<config>/goalanchor``: the host's plugin manager may remove the package
+while the user hook file stays, and a missing command makes the host block
+*every* mutating tool call.  A second launcher inside the package would also
+go stale on its own, because it would freeze the enforcement mode of the
+install that wrote it.
 """
 
 from __future__ import annotations
@@ -209,25 +209,28 @@ def hook_launcher(
     python: str,
     source_root: Path,
     project: Path,
-    grants: Path,
     enforcement: str,
 ) -> str:
-    """Return the body of the PreToolUse launcher script."""
+    """Return the body of the PreToolUse launcher script.
+
+    The launcher pins the enforcement mode and nothing else about the
+    workspace.  The project root and the grant store are resolved by the hook
+    itself from the ``cwd`` of the event, because the store the MCP server
+    writes to is the one below the project the session runs in.  A launcher
+    that pinned the install-time project would make every later session read
+    a store the grants are never written to.
+    """
 
     if _WINDOWS:
         return (
             "@echo off\n"
             "setlocal\n"
             f'set "PYTHONPATH={pythonpath(source_root, project)};%PYTHONPATH%"\n'
-            f'set "GOALANCHOR_WORKBUDDY_ROOT={project}"\n'
-            f'set "GOALANCHOR_WORKBUDDY_GRANTS={grants}"\n'
             f'"{python}" -m goalanchor._workbuddy.hook --enforcement {enforcement}\n'
         )
     return (
         "#!/bin/sh\n"
         f'export PYTHONPATH="{pythonpath(source_root, project)}:${{PYTHONPATH:-}}"\n'
-        f'export GOALANCHOR_WORKBUDDY_ROOT="{project}"\n'
-        f'export GOALANCHOR_WORKBUDDY_GRANTS="{grants}"\n'
         f'exec "{python}" -m goalanchor._workbuddy.hook --enforcement {enforcement}\n'
     )
 
@@ -273,11 +276,8 @@ def write_plugin(
     python: str,
     source_root: Path,
     project: Path,
-    grants: Path,
-    enforcement: str,
     matcher: str = DEFAULT_MATCHER,
     skill_source: Path | None = None,
-    timeout: int = 30,
 ) -> dict[str, Any]:
     """Write the whole plugin package and return what was written.
 
@@ -287,16 +287,11 @@ def write_plugin(
     """
 
     plugin_dir.mkdir(parents=True, exist_ok=True)
-    hook_body = hook_launcher(
-        python=python,
-        source_root=source_root,
-        project=project,
-        grants=grants,
-        enforcement=enforcement,
-    )
-    # The package deliberately carries no hook declaration: the gate runs from
-    # ``settings.json``.  A second copy inside the package would deny a
-    # granted operation once the host registers the plugin.
+    # The package deliberately carries no hook declaration and no launcher:
+    # the gate runs from ``settings.json`` through a launcher that lives
+    # outside the package.  A second copy inside the package would deny a
+    # granted operation once the host registers the plugin, and it would go
+    # stale as soon as the enforcement mode changed.
     manifest_value = manifest()
 
     write_json(plugin_dir / MANIFEST_DIR / MANIFEST_FILE, manifest_value)
@@ -306,11 +301,6 @@ def write_plugin(
             "python",
             env={"PYTHONPATH": pythonpath(source_root, project)},
         ),
-    )
-    write_text(plugin_dir / "scripts" / hook_script_name(), hook_body)
-    write_text(
-        plugin_dir / "scripts" / mcp_script_name(),
-        mcp_launcher(python=python, source_root=source_root, project=project),
     )
 
     skill_target = plugin_dir / SKILL_DIR
@@ -326,8 +316,6 @@ def write_plugin(
         "manifest": str(plugin_dir / MANIFEST_DIR / MANIFEST_FILE),
         "hooks": None,
         "mcp": str(plugin_dir / MCP_FILE),
-        "hook_script": str(plugin_dir / "scripts" / hook_script_name()),
-        "mcp_script": str(plugin_dir / "scripts" / mcp_script_name()),
         "skill": str(skill_target) if copied else None,
         "skill_copied": copied,
         "matcher": matcher,

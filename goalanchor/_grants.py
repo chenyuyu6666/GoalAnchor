@@ -151,6 +151,60 @@ def issue(
     return issued
 
 
+def _find(
+    connection: sqlite3.Connection,
+    conversation_id: str,
+    model: str,
+    sig: str,
+    now: float,
+) -> sqlite3.Row | None:
+    """Return the first grant that matches, without consuming it."""
+
+    row: sqlite3.Row | None = connection.execute(
+        "SELECT id, tool, signature, expires_at FROM grants "
+        "WHERE (conversation_id = ? OR conversation_id = '*') "
+        "AND (model = ? OR model = '*') AND signature = ? "
+        "AND consumed = 0 AND expires_at > ? "
+        "ORDER BY created_at ASC LIMIT 1",
+        (conversation_id, model, sig, now),
+    ).fetchone()
+    return row
+
+
+def peek(
+    store_path: str | Path,
+    conversation_id: str,
+    model: str,
+    tool: str,
+    input_data: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Return a matching grant *without* consuming it.
+
+    Audit mode needs to know whether a grant would have covered the
+    operation, and it must leave the grant usable: the operation it covers
+    has not run yet.
+    """
+
+    conversation_id = conversation_id.strip()
+    model = model.strip()
+    if not conversation_id or not model:
+        return None
+    sig = signature(tool, input_data)
+    connection = _connect(Path(store_path))
+    try:
+        row = _find(connection, conversation_id, model, sig, time.time())
+        if row is None:
+            return None
+        return {
+            "id": row["id"],
+            "tool": row["tool"],
+            "signature": row["signature"],
+            "expires_at": row["expires_at"],
+        }
+    finally:
+        connection.close()
+
+
 def consume(
     store_path: str | Path,
     conversation_id: str,
@@ -169,14 +223,7 @@ def consume(
     connection = _connect(Path(store_path))
     try:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute(
-            "SELECT id, tool, signature, expires_at FROM grants "
-            "WHERE (conversation_id = ? OR conversation_id = '*') "
-            "AND (model = ? OR model = '*') AND signature = ? "
-            "AND consumed = 0 AND expires_at > ? "
-            "ORDER BY created_at ASC LIMIT 1",
-            (conversation_id, model, sig, now),
-        ).fetchone()
+        row = _find(connection, conversation_id, model, sig, now)
         if row is None:
             connection.rollback()
             return None
