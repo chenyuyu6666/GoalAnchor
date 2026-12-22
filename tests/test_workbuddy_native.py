@@ -576,6 +576,32 @@ def test_uninstall_refuses_a_foreign_plugin_directory(workspace: tuple[Path, Pat
 # --------------------------------------------------------------------------
 
 
+def test_the_default_scope_is_the_user_scope(
+    workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The host reads hooks from the user scope, so the default install must land there.
+
+    A project-scope install is not what the host loads, and the CLI's own
+    ``verify``/``uninstall`` have to look at the same scope the install wrote.
+    """
+
+    home, project = workspace
+    code = cli.main(["install", "--project-root", str(project), "--home", str(home)])
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["scope"] == "user"
+    document = json.loads(paths.settings_path(scope="user", home=home).read_text(encoding="utf-8"))
+    assert "PreToolUse" in document["hooks"]
+
+    code = cli.main(["verify", "--project-root", str(project), "--home", str(home)])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+    code = cli.main(["uninstall", "--project-root", str(project), "--home", str(home)])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["scope"] == "user"
+
+
 def test_the_cli_installs_and_verifies(workspace: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     home, project = workspace
     code = cli.main(

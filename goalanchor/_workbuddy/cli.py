@@ -29,7 +29,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     install_parser = sub.add_parser("install", help="install the gate, the plugin and the skill")
-    install_parser.add_argument("--scope", choices=("user", "project"), default="project")
+    install_parser.add_argument("--scope", choices=("user", "project"), default="user")
     install_parser.add_argument("--project-root", type=Path)
     install_parser.add_argument("--home", type=Path)
     install_parser.add_argument("--enforcement", choices=("audit", "enforce", "off"), default="audit")
@@ -45,13 +45,13 @@ def _parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--json", action="store_true")
 
     verify_parser = sub.add_parser("verify", help="report what the host configuration contains")
-    verify_parser.add_argument("--scope", choices=("user", "project"), default="project")
+    verify_parser.add_argument("--scope", choices=("user", "project"), default="user")
     verify_parser.add_argument("--project-root", type=Path)
     verify_parser.add_argument("--home", type=Path)
     verify_parser.add_argument("--json", action="store_true")
 
     uninstall_parser = sub.add_parser("uninstall", help="remove what install added")
-    uninstall_parser.add_argument("--scope", choices=("user", "project"), default="project")
+    uninstall_parser.add_argument("--scope", choices=("user", "project"), default="user")
     uninstall_parser.add_argument("--project-root", type=Path)
     uninstall_parser.add_argument("--home", type=Path)
     uninstall_parser.add_argument("--skill-scope", dest="skill_scopes", action="append",

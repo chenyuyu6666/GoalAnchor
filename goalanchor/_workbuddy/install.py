@@ -190,7 +190,7 @@ def _install_skill(
 
 def install(
     *,
-    scope: str = "project",
+    scope: str = "user",
     project: str | Path | None = None,
     home: str | Path | None = None,
     enforcement: str = "audit",
@@ -364,7 +364,7 @@ def _mcp_paths(root: Path, home: str | Path | None) -> list[Path]:
 
 def verify(
     *,
-    scope: str = "project",
+    scope: str = "user",
     project: str | Path | None = None,
     home: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -472,7 +472,7 @@ def verify(
 
 def uninstall(
     *,
-    scope: str = "project",
+    scope: str = "user",
     project: str | Path | None = None,
     home: str | Path | None = None,
     skill_scopes: Sequence[str] = ("user", "project"),
