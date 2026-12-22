@@ -369,6 +369,12 @@ StepCode 另外提供**原生审核子代理**：`~/.stepcode/agent/agents/goala
 一次性授权**按宿主分开存放**：`goalanchor_preflight` 的 `host` 参数取 `antigravity` / `workbuddy` /
 `minimax` / `stepcode`，授权库互不通用，宿主 hook 只消费一次。
 
+门控启动器**放在插件包之外**（WorkBuddy `~/.workbuddy/goalanchor/`、MiniMax Code
+`~/.minimax/goalanchor/`）：宿主的插件管理器一旦移除插件目录，插件包内的命令就会失效，而宿主在
+命令起不来时会拦下所有变更类调用。插件包本身只承载 Skill 与 MCP 声明，**不再重复注册门控**——
+若同一门控在 `settings.json` 与插件包里各注册一次，宿主注册插件后会跑两遍：第一次消费掉一次性
+授权，第二次找不到授权，反而把刚被批准的操作拒掉。
+
 **已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的 `Bash|Edit|Write|MultiEdit|NotebookEdit` 与 MCP 工具、
 MiniMax Code 的 `bash|edit|write|memory|todowrite`、StepCode 的 `bash|edit|write`），只读工具永远放行；
 未知工具按变更类处理（fail-closed）。宿主自身 hook 出错时的行为由宿主决定，GoalAnchor 的 hook 实现
