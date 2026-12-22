@@ -6,6 +6,7 @@ MiniMax Code installation is read or written.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
@@ -209,6 +210,8 @@ def test_the_hook_writes_exactly_one_legal_json_object_on_stdout(tmp_path: Path)
     assert completed.returncode == 0
     assert completed.stdout.count("\n") == 1
     assert json.loads(completed.stdout) == {}
+    # The payload stays ASCII, so a cp1252 console cannot corrupt it.
+    assert completed.stdout.isascii()
 
 
 def test_the_deny_output_uses_the_minimax_pretooluse_contract(tmp_path: Path) -> None:
@@ -247,6 +250,26 @@ def test_the_hook_consumes_a_grant_the_mcp_server_wrote_in_the_home_store(tmp_pa
 
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == {}
+
+
+def test_the_hook_process_fails_closed_on_an_internal_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The runtime reads exit code 2 as a deny; every other non-zero exit code is
+    # reported as a hook error and the tool call proceeds.
+    def boom(*_args: object, **_kwargs: object) -> Path:
+        raise OSError("the grant store path cannot be resolved")
+
+    monkeypatch.setattr(hook.paths, "grants_path", boom)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_event("write", {"path": "a.txt"}))))
+
+    code = hook.main([])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    payload = json.loads(captured.out)
+    assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "failed closed" in captured.err
 
 
 # --------------------------------------------------------------------------

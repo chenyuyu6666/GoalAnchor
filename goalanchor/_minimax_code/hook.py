@@ -32,6 +32,11 @@ The gate answers with exactly one JSON object on stdout:
 
 Anything else the hook needs to say goes to stderr or to the audit log: the
 hook writes nothing but the one JSON object to stdout.
+
+An unexpected error inside the hook has to fail closed: the runtime reads exit
+code 2 as a deny, while every other non-zero exit code is only reported as a
+hook error and the tool call proceeds
+(``@mavis/plugin-hooks/dist/runner.js``, ``runHandler``).
 """
 
 from __future__ import annotations
@@ -279,7 +284,9 @@ def decide(
 
 
 def _emit(payload: Mapping[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    # The payload is ASCII-escaped: the runtime decodes stdout as UTF-8 while
+    # the hook process may write through a cp1252 console code page.
+    sys.stdout.write(json.dumps(payload, ensure_ascii=True) + "\n")
     sys.stdout.flush()
 
 
@@ -290,6 +297,22 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--enforcement", choices=ENFORCEMENT_MODES, default="enforce")
     return parser
+
+
+def _decide_event(event: Mapping[str, Any], enforcement: str) -> tuple[str, str | None]:
+    """Resolve the grant stores of one event and decide on it."""
+
+    root = _project_root(event)
+    stores = [paths.grants_path(root)]
+    home_store = paths.home_grants_path()
+    if home_store != stores[0]:
+        stores.append(home_store)
+    return decide(
+        event,
+        enforcement=enforcement,
+        store_paths=stores,
+        audit_path=paths.audit_path(root),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -315,17 +338,16 @@ def main(argv: list[str] | None = None) -> int:
         _emit({})
         return 0
 
-    root = _project_root(event)
-    stores = [paths.grants_path(root)]
-    home_store = paths.home_grants_path()
-    if home_store != stores[0]:
-        stores.append(home_store)
-    decision, reason = decide(
-        event,
-        enforcement=args.enforcement,
-        store_paths=stores,
-        audit_path=paths.audit_path(root),
-    )
+    try:
+        decision, reason = _decide_event(event, args.enforcement)
+    except Exception:
+        # The runtime reads exit code 2 as a deny; any other non-zero exit code
+        # is reported as a hook error and the tool call proceeds.  An
+        # unexpected error therefore has to fail closed.
+        _emit(render_deny(_INTERNAL_ERROR_REASON))
+        sys.stderr.write(_INTERNAL_ERROR_REASON + "\n")
+        sys.stderr.flush()
+        return 2
     if decision == "allow":
         _emit({})
         return 0
