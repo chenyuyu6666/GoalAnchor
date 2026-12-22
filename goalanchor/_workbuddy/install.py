@@ -150,10 +150,9 @@ def merge_hooks(current: Mapping[str, Any], events: Mapping[str, Any]) -> dict[s
     return merged
 
 
-def _settings_command(plugin_dir: Path) -> str:
+def _settings_command(script: Path) -> str:
     """Return the command WorkBuddy runs for the gate."""
 
-    script = plugin_dir / "scripts" / hook_script_name()
     return f'"{script}"'
 
 
@@ -278,11 +277,11 @@ def install(
     else:
         report["plugin"] = None
 
-    # The ``settings.json`` entry runs the launcher from the plugin's scripts
-    # directory.  When the plugin package is skipped the launcher would not
-    # exist, and the host fails the spawn and blocks *every* mutating tool
-    # call, so the launcher is written on its own.
-    launcher = plugin_dir / "scripts" / hook_script_name()
+    # The ``settings.json`` entry runs a launcher that lives outside the plugin
+    # package: the host's plugin manager may remove that directory while the
+    # user hook file stays, and a missing command makes the host block *every*
+    # mutating tool call.
+    launcher = config / "goalanchor" / hook_script_name()
     if not launcher.is_file():
         write_text(
             launcher,
@@ -299,7 +298,7 @@ def install(
         report["settings"] = {"status": "skipped", "reason": "enforcement is off"}
     else:
         current = _read_json(settings)
-        hook_config = hooks_config(_settings_command(plugin_dir), matcher=matcher, timeout=timeout)
+        hook_config = hooks_config(_settings_command(launcher), matcher=matcher, timeout=timeout)
         merged = merge_hooks(current, hook_events(hook_config))
         changed = merged != current
         if changed:
@@ -453,12 +452,18 @@ def verify(
     checks["skills"] = skill_reports
     skill_ok = any(report.get("match") is True for report in skill_reports)
 
+    # The gate runs from settings.json and needs its launcher, which lives
+    # outside the plugin package so that removing the package cannot leave a
+    # broken command behind.
+    launcher = config / "goalanchor" / hook_script_name()
+    checks["hook_launcher"] = str(launcher)
+    checks["hook_launcher_exists"] = launcher.is_file()
     checks["ok"] = bool(
         checks["settings_exists"]
         and checks["goalanchor_hook_entries"]
+        and checks["hook_launcher_exists"]
         and checks["plugin_exists"]
         and checks["plugin_manifest_exists"]
-        and checks["plugin_hooks_exists"]
         and checks["plugin_mcp_exists"]
         and skill_ok
     )
@@ -538,6 +543,19 @@ def uninstall(
             shutil.rmtree(plugin_dir)
         removed_plugin = True
     report["plugin"] = {"path": str(plugin_dir), "removed": removed_plugin}
+
+    # The gate launcher lives outside the plugin package so that removing the
+    # package cannot leave a broken command behind in settings.json.
+    launcher = config / "goalanchor" / hook_script_name()
+    removed_launcher = False
+    if launcher.is_file() and not launcher.is_symlink():
+        if not dry_run:
+            launcher.unlink()
+            parent = launcher.parent
+            if parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+        removed_launcher = True
+    report["hook_launcher"] = {"path": str(launcher), "removed": removed_launcher}
 
     skills: list[dict[str, Any]] = []
     for skill_scope in skill_scopes:

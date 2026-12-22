@@ -75,7 +75,7 @@ def manifest(
     *,
     version: str = __version__,
     skills: Sequence[str] = (f"./{SKILL_DIR}",),
-    hooks_file: str = HOOKS_FILE,
+    hooks_file: str | None = None,
     components: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return the ``.codebuddy-plugin/plugin.json`` object.
@@ -87,7 +87,7 @@ def manifest(
     are WorkBuddy's own keys and are what the host reads.
     """
 
-    return {
+    manifest_value: dict[str, Any] = {
         "$schema": AGENT_PLUGINS_SCHEMA,
         "name": PLUGIN_NAME,
         "version": version,
@@ -95,10 +95,17 @@ def manifest(
         "author": {"name": "GoalAnchor"},
         "license": "MIT",
         "keywords": ["goalanchor", "governance", "pretooluse", "verification", "mcp"],
-        "hooks": hooks_file,
         "skills": list(skills),
-        "components": {"hooks": dict(components or {})},
     }
+    if components:
+        # The gate lives in ``settings.json`` only.  Declaring it in the package
+        # as well would run it twice once the host registers the plugin: the
+        # first hook consumes the one-time grant, the second finds none and
+        # denies the very operation that was just authorised.
+        manifest_value["components"] = {"hooks": dict(components)}
+    if hooks_file:
+        manifest_value["hooks"] = hooks_file
+    return manifest_value
 
 
 def hooks_config(
@@ -280,7 +287,6 @@ def write_plugin(
     """
 
     plugin_dir.mkdir(parents=True, exist_ok=True)
-    hook_command = f'"${{CODEBUDDY_PLUGIN_ROOT}}/scripts/{hook_script_name()}"'
     hook_body = hook_launcher(
         python=python,
         source_root=source_root,
@@ -288,11 +294,12 @@ def write_plugin(
         grants=grants,
         enforcement=enforcement,
     )
-    plugin_hooks = hooks_config(hook_command, matcher=matcher, timeout=timeout)
-    manifest_value = manifest(components=plugin_hooks["hooks"])
+    # The package deliberately carries no hook declaration: the gate runs from
+    # ``settings.json``.  A second copy inside the package would deny a
+    # granted operation once the host registers the plugin.
+    manifest_value = manifest()
 
     write_json(plugin_dir / MANIFEST_DIR / MANIFEST_FILE, manifest_value)
-    write_json(plugin_dir / HOOKS_FILE, plugin_hooks)
     write_json(
         plugin_dir / MCP_FILE,
         mcp_config(
@@ -317,7 +324,7 @@ def write_plugin(
     return {
         "plugin_dir": str(plugin_dir),
         "manifest": str(plugin_dir / MANIFEST_DIR / MANIFEST_FILE),
-        "hooks": str(plugin_dir / HOOKS_FILE),
+        "hooks": None,
         "mcp": str(plugin_dir / MCP_FILE),
         "hook_script": str(plugin_dir / "scripts" / hook_script_name()),
         "mcp_script": str(plugin_dir / "scripts" / mcp_script_name()),

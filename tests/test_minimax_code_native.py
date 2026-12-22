@@ -289,8 +289,20 @@ def test_the_user_hooks_file_has_enabled_and_a_pretooluse_group(tmp_path: Path) 
     handler = groups[0]["hooks"][0]
     assert handler["type"] == "command"
     assert handler["name"] == "goalanchor-gate"
-    assert "goalanchor-hook.py" in handler["command"]
+    # The user gate must not point into the plugin package: the host's plugin
+    # manager may remove that directory while the user hook file stays.
+    assert "goalanchor/hook.py" in handler["command"].replace("\\", "/")
     assert handler["timeout"] <= 10
+
+
+def test_the_user_gate_launcher_lives_outside_the_plugin_package(tmp_path: Path) -> None:
+    _install(tmp_path)
+
+    launcher = tmp_path / "minimax" / "goalanchor" / "hook.py"
+    plugin_launcher = tmp_path / "minimax" / "plugins" / "goalanchor" / "scripts" / "goalanchor-hook.py"
+
+    assert launcher.is_file()
+    assert plugin_launcher.is_file()
 
 
 def test_install_preserves_unrelated_hooks_keys_and_other_events(tmp_path: Path) -> None:

@@ -312,7 +312,10 @@ def test_the_plugin_manifest_follows_the_agent_plugins_schema() -> None:
     assert isinstance(value["description"], str) and value["description"]
     assert set(value["author"]) <= {"name", "email", "url"}
     assert all(isinstance(item, str) for item in value["keywords"])
-    assert value["hooks"] == plugin.HOOKS_FILE
+    # The gate is registered in settings.json only.  A second declaration in
+    # the package would run the gate twice once the host registers the plugin.
+    assert "hooks" not in value
+    assert "components" not in value
     assert value["skills"] == ["./skills/goalanchor"]
 
 
@@ -351,14 +354,14 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
         skill_source=None,
     )
     assert (plugin_dir / ".codebuddy-plugin" / "plugin.json").is_file()
-    assert (plugin_dir / "hooks" / "hooks.json").is_file()
     assert (plugin_dir / "mcp.json").is_file()
     assert (plugin_dir / "scripts" / plugin.hook_script_name()).is_file()
     manifest = json.loads((plugin_dir / ".codebuddy-plugin" / "plugin.json").read_text("utf-8"))
     assert manifest["name"] == "goalanchor"
-    hooks = json.loads((plugin_dir / "hooks" / "hooks.json").read_text("utf-8"))
-    assert "PreToolUse" in hooks["hooks"]
-    assert hooks["hooks"]["PreToolUse"][0]["matcher"] == plugin.DEFAULT_MATCHER
+    # The package ships no hook declaration; settings.json owns the gate.
+    assert not (plugin_dir / "hooks" / "hooks.json").exists()
+    assert "hooks" not in manifest
+    assert "components" not in manifest
     assert report["skill_copied"] is False
 
 

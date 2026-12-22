@@ -281,7 +281,9 @@ def install(
         with_plugin = False
 
     plugin_target = minimax_paths.plugin_dir(base)
-    launcher = plugin_target / HOOK_LAUNCHER_FILE
+    # The user scope gate must not depend on the plugin package: the host's
+    # plugin manager may remove that directory while the user hook file stays.
+    user_launcher = base / "goalanchor" / "hook.py"
     hooks_file, mcp_file, skill_target = _scope_paths(scope, base, root, agent)
 
     interpreter = python or python_executable(root)
@@ -289,7 +291,7 @@ def install(
     skill_dir = _skill_source(skill_source)
     version = _version()
     command, command_windows = _hook_command(
-        interpreter, launcher if with_plugin else None, enforcement
+        interpreter, user_launcher if with_hooks else None, enforcement
     )
     # A plugin package may only launch a PATH-resolved executable, so the MCP
     # server inside the package starts the interpreter by name.
@@ -302,6 +304,7 @@ def install(
         "data_dir": str(base),
         "plugin_dir": str(plugin_target),
         "hooks_file": str(hooks_file),
+        "hook_launcher": str(user_launcher),
         "mcp_config": str(mcp_file),
         "skill_dir": str(skill_target),
         "grants_path": str(minimax_paths.grants_path(root)),
@@ -353,6 +356,13 @@ def install(
 
     if with_hooks:
         _assert_writable(hooks_file)
+        user_launcher.parent.mkdir(parents=True, exist_ok=True)
+        user_launcher.write_text(
+            render_hook_launcher(source_root=str(source_root()), version=version),
+            encoding="utf-8",
+            newline="\n",
+        )
+        plan["written"].append(str(user_launcher))
         current = load_json(hooks_file) if hooks_file.is_file() else {}
         document = merge_user_hooks(
             current, _gate_group(command=command, command_windows=command_windows)
@@ -487,6 +497,16 @@ def uninstall(
             shutil.rmtree(plugin, ignore_errors=True)
     else:
         kept.append(str(plugin))
+    user_launcher = base / "goalanchor" / "hook.py"
+    if user_launcher.is_file() and not user_launcher.is_symlink():
+        removed.append(str(user_launcher))
+        if not dry_run:
+            user_launcher.unlink()
+            parent = user_launcher.parent
+            if parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+    else:
+        kept.append(str(user_launcher))
     if skill.is_dir() and not skill.is_symlink():
         removed.append(str(skill))
         if not dry_run:
