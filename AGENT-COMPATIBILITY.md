@@ -341,7 +341,10 @@ Pi 的显式调用名为 `/skill:goalanchor`。
 
 三个宿主都有自己的工具调用拦截面，因此 GoalAnchor 用宿主原生机制接入，而不是只放一个 Skill 文件。
 本节的能力契约来自本机已安装宿主包的**一手代码**（WorkBuddy 5.13.2、MiniMax Code 3.1.28、StepCode 1.0.6）；
-**尚未在真实会话里观察到一次宿主拒绝**，所以默认 `--enforcement audit`（只记录、不拦截）。
+三个安装器的**出厂默认值都是 `--enforcement audit`**（只记录、不拦截）。真实会话里的宿主拒绝只在同族
+CodeBuddy Code CLI 2.191.1 上采集到（证据见
+`<workspace>/Doc/03_验证与测试/audit/codebuddy-cli-hook-denial-20261222.json`）；被适配的 WorkBuddy 桌面应用
+本身没有 headless 入口，其 hook 加载、作用域与拒绝处理仍未验证。
 
 | 宿主 | Skill 根目录 | 强制面 | MCP 配置 | 强制等级 |
 |---|---|---|---|---|
@@ -354,7 +357,7 @@ Pi 的显式调用名为 `/skill:goalanchor`。
 ```text
 python -m goalanchor workbuddy install --scope user [--enforcement audit|enforce|off]
 python -m goalanchor minimax install --scope user [--enforcement audit|enforce|off]
-python -m goalanchor stepcode install --scope user
+python -m goalanchor stepcode install --scope user [--enforcement audit|enforce|off]
 python -m goalanchor workbuddy verify --scope user
 python -m goalanchor minimax verify --scope user
 python -m goalanchor stepcode verify --scope user
@@ -378,10 +381,21 @@ StepCode 另外提供**原生审核子代理**：`~/.stepcode/agent/agents/goala
 若同一门控在 `settings.json` 与插件包里各注册一次，宿主注册插件后会跑两遍：第一次消费掉一次性
 授权，第二次找不到授权，反而把刚被批准的操作拒掉。
 
-**已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的 `Bash|Edit|Write|MultiEdit|NotebookEdit` 与 MCP 工具、
-MiniMax Code 的 `bash|edit|write|memory|todowrite`、StepCode 的 `bash|edit|write`），只读工具永远放行；
-未知工具按变更类处理（fail-closed）。宿主自身 hook 出错时的行为由宿主决定，GoalAnchor 的 hook 实现
-对变更类工具一律 fail-closed。真实会话中的宿主拒绝事件尚未采集，状态记为"已安装、未在真实会话复验"。
+启动器**只固定 enforcement 模式**，不固定项目目录：授权库路径由门控依据事件里的 `cwd` 解析，
+与 `goalanchor_preflight` 写入的库一致。把安装期的项目目录写死，会让换到别的项目后的会话永远读到
+另一个授权库，于是每一次变更类调用都被判成"没有一次性授权"。重装安装器会重写启动器，
+所以 `--enforcement` 的切换立即生效。
+
+**已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的
+`Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit` 与非 goalanchor 的 MCP 工具、
+MiniMax Code 的 `bash|edit|write|memory|todowrite` 与 MCP 工具、StepCode 的 `bash|edit|write`），
+只读工具永远放行。**fail-closed 的范围按宿主不同**：StepCode 把未知工具按变更类处理；WorkBuddy 与
+MiniMax Code 把未知工具交给宿主自身的权限系统——这两个宿主的工具面无法在本机复核，把不认识的工具
+一律拦下会误伤只读调用。两个宿主对 **MCP 工具调用**都按变更类处理，但 GoalAnchor 自己的 MCP 工具
+（`goalanchor_preflight` 等）是例外：把签发授权的那一次调用拦掉，授权流程就永远无法开始。
+宿主自身 hook 出错时的行为由宿主决定，GoalAnchor 的 hook 实现对变更类工具一律 fail-closed。
+真实会话中的宿主拒绝事件只在同族 CodeBuddy Code CLI 2.191.1 上采集到，WorkBuddy 桌面应用仍未复验，
+状态记为"已安装、未在真实会话复验"。
 
 ### PI-Desktop（vastsa）
 

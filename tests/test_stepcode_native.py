@@ -5,10 +5,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from goalanchor._grants import issue
 from goalanchor._stepcode import guard_cli, paths
 from goalanchor._stepcode.agents import ROLES, render_profile, render_profiles
-from goalanchor._stepcode.guard import classify, render_extension, requires_grant
+from goalanchor._stepcode.guard import (
+    classify,
+    is_exempt,
+    render_extension,
+    requires_grant,
+)
 from goalanchor._stepcode.install import install, uninstall, verify
 from goalanchor._stepcode.plugin import PLUGIN_FILE, render_manifest
 
@@ -30,14 +37,32 @@ def test_read_only_tools_are_recognised_and_others_fail_closed() -> None:
     assert requires_grant("some_future_tool") is True
 
 
-def test_extension_source_carries_the_store_and_the_guard_module() -> None:
-    source = render_extension(python="C:/python.exe", store_path="C:/store/grants.sqlite3")
+def test_extension_source_carries_the_guard_module_and_the_exemption() -> None:
+    source = render_extension(python="C:/python.exe", enforcement="enforce")
 
     assert 'export default (pi) =>' in source
     assert 'pi.on("tool_call"' in source
-    assert "C:/store/grants.sqlite3" in source
     assert guard_cli.__name__.rsplit(".", 1)[-1] == "guard_cli"
     assert "goalanchor._stepcode.guard_cli" in source
+    assert "--enforcement" in source
+    assert f"const ENFORCEMENT = {'enforce'!r}" in source
+    # The store is resolved at runtime, so one installation serves every
+    # project instead of freezing the install-time one.
+    assert "const STORE = None;" in source
+
+
+def test_the_grant_issuer_is_never_gated() -> None:
+    """The tool that issues the grants has to reach the MCP server.
+
+    Gating it would block the very call that authorises the next operation,
+    so no operation could ever be authorised.
+    """
+
+    assert is_exempt("goalanchor__goalanchor_preflight") is True
+    assert is_exempt("goalanchor_preflight") is True
+    assert requires_grant("goalanchor__goalanchor_preflight") is False
+    assert requires_grant("goalanchor_preflight") is False
+    assert "goalanchor_" in render_extension(python="C:/python.exe")
 
 
 def test_guard_cli_allows_a_granted_operation_and_denies_others(tmp_path: Path) -> None:
@@ -153,6 +178,78 @@ def test_guard_cli_runs_as_a_module(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
 
 
+def test_audit_mode_records_the_decision_without_consuming_the_grant(tmp_path: Path) -> None:
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    arguments = [
+        "consume",
+        "--store",
+        str(store),
+        "--enforcement",
+        "audit",
+        "--session",
+        "session-1",
+        "--model",
+        "model-1",
+        "--tool",
+        "bash",
+        "--input-json",
+        json.dumps({"command": "ls"}),
+    ]
+
+    assert guard_cli.main(arguments) == guard_cli.EXIT_ALLOWED
+
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert records[-1]["enforcement"] == "audit"
+    assert records[-1]["decision"] == "allow"
+    # The grant is still there: audit mode observes, it does not consume.
+    enforce = list(arguments)
+    enforce[enforce.index("audit")] = "enforce"
+    assert guard_cli.main(enforce) == guard_cli.EXIT_ALLOWED
+
+
+def test_enforcement_off_never_touches_the_store(tmp_path: Path) -> None:
+    store = tmp_path / "grants.sqlite3"
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--enforcement",
+            "off",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            "{}",
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+    assert not store.exists()
+    assert not (tmp_path / "audit.jsonl").exists()
+
+
+def test_the_store_is_resolved_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A user scope installation has to serve every project."""
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+
+    assert guard_cli.resolve_store() == project / ".goalanchor" / "stepcode" / "grants.sqlite3"
+
+
 def test_review_profiles_carry_the_role_contract() -> None:
     profiles = render_profiles()
 
@@ -210,6 +307,42 @@ def test_install_dry_run_writes_nothing(tmp_path: Path) -> None:
     install(scope="user", home=home, skill_source=SOURCE, dry_run=True)
 
     assert not paths.config_root(home).exists()
+
+
+def test_install_writes_the_enforcement_mode_and_can_switch_it(tmp_path: Path) -> None:
+    """The documented rollout starts in audit mode and switches to enforce."""
+
+    home = tmp_path / "home"
+    extension = paths.extension_path(home)
+
+    install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
+    assert f"const ENFORCEMENT = {'audit'!r}" in extension.read_text(encoding="utf-8")
+    assert verify(scope="user", home=home)["enforcement"] == "audit"
+
+    install(
+        scope="user",
+        home=home,
+        skill_source=SOURCE,
+        python=sys.executable,
+        enforcement="enforce",
+    )
+    assert f"const ENFORCEMENT = {'enforce'!r}" in extension.read_text(encoding="utf-8")
+    assert verify(scope="user", home=home)["enforcement"] == "enforce"
+
+
+def test_install_does_not_pin_the_install_time_project(tmp_path: Path) -> None:
+    """One user scope installation has to serve every project."""
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+
+    install(scope="user", home=home, project_root=project, skill_source=SOURCE)
+
+    source = paths.extension_path(home).read_text(encoding="utf-8")
+    assert "const STORE = None;" in source
+    assert str(project / ".goalanchor") not in source
 
 
 def test_verify_reports_the_installed_parts(tmp_path: Path) -> None:

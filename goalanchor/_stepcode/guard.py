@@ -5,6 +5,13 @@ StepCode's builtin tools are named ``bash``, ``edit``, ``write``, ``read``,
 an exact one-time grant.  Unknown tool names are treated as mutating, because
 a tool the host can execute may change the workspace and the classification
 must fail closed.
+
+The GoalAnchor MCP tools are exempt.  ``goalanchor_preflight`` is the tool
+that issues the grants this gate consumes, so gating it would make the grant
+flow impossible to start: the host would block the very call that unlocks
+the next one.  StepCode names an MCP tool ``<server>__<tool>``, so the
+exemption covers ``goalanchor__goalanchor_preflight`` as well as the bare
+tool name.
 """
 
 from __future__ import annotations
@@ -15,7 +22,29 @@ from typing import Any
 READ_ONLY_TOOLS = frozenset({"find", "grep", "ls", "read"})
 MUTATING_TOOLS = frozenset({"bash", "edit", "write"})
 
+#: The MCP server GoalAnchor registers with the host.
+GOALANCHOR_SERVER = "goalanchor"
+
+#: Prefixes of the GoalAnchor MCP tools.  StepCode names an MCP tool
+#: ``<server>__<tool>``, so one prefix covers both the namespaced and the
+#: bare spelling.
+EXEMPT_PREFIXES = ("goalanchor_",)
+
 GUARD_MODULE = "goalanchor._stepcode.guard_cli"
+
+#: Enforcement modes, mirroring the other native host adapters.
+ENFORCEMENT_MODES = ("audit", "enforce", "off")
+
+
+def is_exempt(tool_name: str | None) -> bool:
+    """Return whether the tool belongs to the GoalAnchor MCP server.
+
+    The grant issuer must never be gated: the host would block the call that
+    issues the grant, and no later operation could ever be authorised.
+    """
+
+    name = (tool_name or "").strip().lower()
+    return name.startswith(EXEMPT_PREFIXES)
 
 
 def classify(tool_name: str | None) -> str:
@@ -32,6 +61,8 @@ def classify(tool_name: str | None) -> str:
 def requires_grant(tool_name: str | None) -> bool:
     """Return True when the tool needs an exact one-time grant."""
 
+    if is_exempt(tool_name):
+        return False
     return classify(tool_name) != "read-only"
 
 
@@ -42,6 +73,12 @@ _EXTENSION_TEMPLATE = """\
 // The extension blocks every mutating tool call that no one-time grant covers.
 // The grant store is written by the GoalAnchor MCP server (goalanchor_preflight)
 // and consumed exactly once, bound to the session and the model.
+//
+// The GoalAnchor MCP tools are never gated: the grant issuer has to stay
+// reachable, otherwise no operation could ever be authorised.
+//
+// The grant store is resolved at runtime from the working directory of the
+// host, so one user scope installation serves every project.
 
 import {{ spawnSync }} from "node:child_process";
 
@@ -49,6 +86,8 @@ const PYTHON = {python!r};
 const STORE = {store!r};
 const MODULE = {module!r};
 const READ_ONLY = new Set({read_only!r});
+const EXEMPT = {exempt!r};
+const ENFORCEMENT = {enforcement!r};
 
 function sessionId(ctx) {{
   try {{
@@ -73,26 +112,33 @@ export default (pi) => {{
     if (READ_ONLY.has(name)) {{
       return undefined;
     }}
+    if (EXEMPT.some((prefix) => name.startsWith(prefix))) {{
+      return undefined;
+    }}
     const payload = JSON.stringify(event?.input ?? {{}});
-    const result = spawnSync(
-      PYTHON,
-      [
-        "-m",
-        MODULE,
-        "consume",
-        "--store",
-        STORE,
-        "--session",
-        sessionId(ctx),
-        "--model",
-        modelId(ctx),
-        "--tool",
-        name,
-        "--input-json",
-        payload,
-      ],
-      {{ encoding: "utf-8", timeout: 15000, windowsHide: true }},
-    );
+    const arguments_ = [
+      "-m",
+      MODULE,
+      "consume",
+      "--enforcement",
+      ENFORCEMENT,
+      "--session",
+      sessionId(ctx),
+      "--model",
+      modelId(ctx),
+      "--tool",
+      name,
+      "--input-json",
+      payload,
+    ];
+    if (STORE) {{
+      arguments_.push("--store", STORE);
+    }}
+    const result = spawnSync(PYTHON, arguments_, {{
+      encoding: "utf-8",
+      timeout: 15000,
+      windowsHide: true,
+    }});
     if (result.status === 0) {{
       return undefined;
     }}
@@ -108,18 +154,30 @@ export default (pi) => {{
 def render_extension(
     *,
     python: str,
-    store_path: str,
+    store_path: str | None = None,
     version: str = "0.10.3",
     module: str = GUARD_MODULE,
+    enforcement: str = "enforce",
 ) -> str:
-    """Render the StepCode extension source for the guard."""
+    """Render the StepCode extension source for the guard.
 
+    *store_path* pins the grant store.  It is ``None`` by default: the store
+    is then resolved at runtime from the working directory of the host, which
+    is the same directory the MCP server that issues the grants runs in.  A
+    store pinned at install time would freeze the install-time project into
+    every later session.
+    """
+
+    if enforcement not in ENFORCEMENT_MODES:
+        raise ValueError(f"enforcement must be one of: {', '.join(ENFORCEMENT_MODES)}")
     return _EXTENSION_TEMPLATE.format(
         version=version,
         python=python,
         store=store_path,
         module=module,
         read_only=sorted(READ_ONLY_TOOLS),
+        exempt=list(EXEMPT_PREFIXES),
+        enforcement=enforcement,
     )
 
 

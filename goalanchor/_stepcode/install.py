@@ -3,6 +3,8 @@
 The installer writes four things:
 
 * the guard extension, so a mutating tool call needs an exact one-time grant;
+  the enforcement mode decides whether a missing grant is blocked (``enforce``)
+  or only recorded (``audit``);
 * the three review subagent profiles, so StepCode's own ``subagent`` tool can
   run the GoalAnchor review roles;
 * the plugin package (``step.plugin.json`` plus the portable Skill);
@@ -23,7 +25,7 @@ from typing import Any
 from .._hosts.stepcode import register_stepcode, write_text
 from . import paths as stepcode_paths
 from .agents import render_profiles
-from .guard import render_extension
+from .guard import ENFORCEMENT_MODES, render_extension
 from .paths import PLUGIN_ID
 from .plugin import PLUGIN_FILE, SKILLS_DIR, render_manifest
 
@@ -65,6 +67,7 @@ def install(
     home: str | Path | None = None,
     skill_source: str | Path | None = None,
     python: str | None = None,
+    enforcement: str = "audit",
     with_guard: bool = True,
     with_agents: bool = True,
     with_plugin: bool = True,
@@ -75,6 +78,8 @@ def install(
 
     if scope not in {"user", "project"}:
         raise ValueError("scope must be 'user' or 'project'")
+    if enforcement not in ENFORCEMENT_MODES:
+        raise ValueError(f"enforcement must be one of: {', '.join(ENFORCEMENT_MODES)}")
 
     home_path = Path(home).expanduser() if home is not None else Path.home()
     config_root = stepcode_paths.config_root(home_path)
@@ -101,8 +106,11 @@ def install(
         extension = extensions_dir / stepcode_paths.EXTENSION_FILE
         source = render_extension(
             python=interpreter,
-            store_path=str(store),
+            # The store is resolved at runtime from the host's working
+            # directory, so one user scope installation serves every project.
+            store_path=None,
             version=_version(),
+            enforcement=enforcement,
         )
         if dry_run:
             written.append(str(extension))
@@ -160,6 +168,8 @@ def install(
         "agents_dir": str(agents_dir),
         "plugin_dir": str(plugin_dir),
         "grants_path": str(store),
+        "grants_path_is_install_time": True,
+        "enforcement": enforcement,
         "python": interpreter,
         "written": written,
         "skipped": skipped,
@@ -196,6 +206,7 @@ def verify(
         "scope": scope,
         "extension": str(extension),
         "extension_installed": extension.is_file(),
+        "enforcement": _installed_enforcement(extension),
         "agents_dir": str(agents_dir),
         "agent_profiles": profiles,
         "plugin_dir": str(plugin_dir),
@@ -204,6 +215,21 @@ def verify(
         "config_path": str(config_file),
         "mcp_registered": "mcp_servers.goalanchor" in config_text,
     }
+
+
+def _installed_enforcement(extension: Path) -> str | None:
+    """Return the enforcement mode the installed extension runs in."""
+
+    if not extension.is_file():
+        return None
+    try:
+        source = extension.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for mode in ENFORCEMENT_MODES:
+        if f"const ENFORCEMENT = {mode!r}" in source:
+            return mode
+    return None
 
 
 def uninstall(

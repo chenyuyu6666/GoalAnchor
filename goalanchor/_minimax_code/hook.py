@@ -72,8 +72,51 @@ READ_ONLY_TOOLS = frozenset(
 #: Native MiniMax tools that can change the workspace or the agent state.
 MUTATING_TOOLS = frozenset({"bash", "write", "edit", "memory", "todowrite"})
 
+#: The prefix MiniMax uses for a Claude-style MCP tool name
+#: (``mcp__<server>__<tool>``).
+MCP_PREFIX = "mcp__"
+
+#: The MCP server GoalAnchor registers with the host.
+TRUSTED_MCP_SERVERS = frozenset({"goalanchor"})
+
+#: MiniMax's generic MCP executor.  Every MCP tool call goes through it, so
+#: the call is a mutation unless it targets the GoalAnchor server itself.
+MCP_EXECUTOR_TOOLS = frozenset({"mcp_invoke"})
+
+#: MCP tool names that only read.  The host does not report whether an MCP
+#: tool mutates, so the name is the only signal the gate has; anything that
+#: is not recognisably read-only is treated as a mutation.
+_READ_ONLY_MCP_PREFIXES = (
+    "get_",
+    "list_",
+    "search_",
+    "query_",
+    "read_",
+    "describe_",
+    "fetch_",
+    "find_",
+    "lookup_",
+    "show_",
+    "view_",
+    "grep_",
+    "check_",
+    "count_",
+    "info_",
+    "stats",
+    "capabilities",
+    "web_",
+)
+
+#: The fields of an MCP executor call that carry the server name.
+_SERVER_KEYS = ("server", "serverName", "server_name")
+
+#: The fields of an MCP executor call that carry the tool name.
+_TOOL_KEYS = ("name", "tool", "toolName", "tool_name")
+
 #: The matcher of the user hook group.  Only these tools reach the gate.
-GATE_MATCHER = "|".join(sorted(MUTATING_TOOLS))
+#: The MCP entries belong to it: an MCP tool call can change the workspace,
+#: and the host does not report which tool it is.
+GATE_MATCHER = "|".join([*sorted(MUTATING_TOOLS), *sorted(MCP_EXECUTOR_TOOLS), r"mcp__.+"])
 
 #: Name of the hook handler; used to replace our own entry idempotently.
 GATE_HOOK_NAME = "goalanchor-gate"
@@ -108,19 +151,65 @@ def classify(tool_name: str | None) -> str:
         return "read-only"
     if name in MUTATING_TOOLS:
         return "mutating"
+    if name in MCP_EXECUTOR_TOOLS:
+        return "mutating"
+    if name.startswith(MCP_PREFIX):
+        server, _, tool = name[len(MCP_PREFIX) :].partition("__")
+        if server in TRUSTED_MCP_SERVERS:
+            return "read-only"
+        if tool.startswith(_READ_ONLY_MCP_PREFIXES):
+            return "read-only"
+        return "mutating"
     return "unknown"
 
 
 def requires_grant(tool_name: str | None) -> bool:
     """Return True when the tool needs an exact one-time grant.
 
-    Only the verified native mutating tools are gated.  An MCP tool call has
-    to reach the MCP server, because ``goalanchor_preflight`` is what issues
-    the grant this gate consumes later; gating MCP calls would make the gate
-    unreachable.
+    A mutating tool and an MCP tool call need a grant.  The GoalAnchor MCP
+    server is the authority that issues the grants this gate consumes, so
+    ``goalanchor_preflight`` has to reach the MCP server: gating it would
+    make the gate unreachable.
     """
 
     return classify(tool_name) == "mutating"
+
+
+def _scan_server(value: Any, depth: int = 0) -> bool:
+    """Return whether a mapping names the GoalAnchor MCP server."""
+
+    if depth > 2 or not isinstance(value, Mapping):
+        return False
+    for key in _SERVER_KEYS:
+        item = value.get(key)
+        if isinstance(item, str) and item.strip().lower() == "goalanchor":
+            return True
+    for item in value.values():
+        if isinstance(item, Mapping) and _scan_server(item, depth + 1):
+            return True
+    return False
+
+
+def is_exempt(tool_name: str | None, tool_input: Mapping[str, Any] | None = None) -> bool:
+    """Return whether the call targets the GoalAnchor MCP server itself.
+
+    Only the fields that carry the server or the tool name are inspected, and
+    the server name has to match exactly.  A free-text argument that happens
+    to mention GoalAnchor must not unlock the gate.
+    """
+
+    name = (tool_name or "").strip().lower()
+    if name.startswith(MCP_PREFIX):
+        server, _, _tool = name[len(MCP_PREFIX) :].partition("__")
+        return server in TRUSTED_MCP_SERVERS
+    if name in MCP_EXECUTOR_TOOLS:
+        payload = tool_input or {}
+        for key in _TOOL_KEYS:
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip().lower().startswith("goalanchor"):
+                return True
+        return _scan_server(payload)
+    return False
 
 
 def render_deny(reason: str) -> dict[str, Any]:
@@ -234,7 +323,7 @@ def consume_grant(
 def decide(
     event: Mapping[str, Any],
     *,
-    enforcement: str = "enforce",
+    enforcement: str = "audit",
     store_paths: Sequence[Path] = (),
     audit_path: Path | None = None,
 ) -> tuple[str, str | None]:
@@ -247,6 +336,9 @@ def decide(
 
     tool = _text(event.get("tool_name"))
     if not tool:
+        return "allow", None
+    tool_input = _tool_input(event)
+    if is_exempt(tool, tool_input):
         return "allow", None
     if not requires_grant(tool):
         return "allow", None
@@ -264,7 +356,7 @@ def decide(
             session_id=session_id,
             model=model,
             tool=tool,
-            tool_input=_tool_input(event),
+            tool_input=tool_input,
         )
     except Exception:
         _audit(
@@ -295,7 +387,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="goalanchor-minimax-code-hook",
         description="GoalAnchor PreToolUse gate for MiniMax Code.",
     )
-    parser.add_argument("--enforcement", choices=ENFORCEMENT_MODES, default="enforce")
+    parser.add_argument("--enforcement", choices=ENFORCEMENT_MODES, default="audit")
     return parser
 
 

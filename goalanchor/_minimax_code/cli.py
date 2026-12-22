@@ -41,7 +41,12 @@ def _parser() -> argparse.ArgumentParser:
         if name == "install":
             sub.add_argument("--source", type=Path, help="skill source directory")
             sub.add_argument("--python", help="interpreter that starts the MCP server and the gate")
-            sub.add_argument("--enforcement", choices=("audit", "enforce", "off"), default="enforce")
+            sub.add_argument(
+                "--enforcement",
+                choices=("audit", "enforce", "off"),
+                default="audit",
+                help="audit records the decisions, enforce blocks without a grant",
+            )
             sub.add_argument("--no-plugin", action="store_true")
             sub.add_argument("--no-hooks", action="store_true")
             sub.add_argument("--no-skill", action="store_true")

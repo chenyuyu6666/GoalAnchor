@@ -250,7 +250,7 @@ def install(
     agent: str = DEFAULT_AGENT_NAME,
     skill_source: str | Path | None = None,
     python: str | None = None,
-    enforcement: str = "enforce",
+    enforcement: str = "audit",
     with_plugin: bool = True,
     with_hooks: bool = True,
     with_skill: bool = True,
