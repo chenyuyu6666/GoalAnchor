@@ -187,6 +187,53 @@ def test_bridge_binds_arbiter_and_meta_roles(tmp_path: Path) -> None:
     assert json.loads(meta_result.stdout)["reviewer_id"] == "meta-reviewer"
 
 
+def _arbiter_payload(request: AgentRequest, **extra: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "arbiter_id": "arbiter",
+        "round_number": 1,
+        "verdict": "PASS",
+        "summary": "ok",
+        "rationale": "evidence agrees",
+        "reviewer_ids": ["reviewer-1", "reviewer-2"],
+        "context_fingerprint": request.context.fingerprint,
+        "disagrees_with_reviewers": False,
+    }
+    payload.update(extra)
+    return payload
+
+
+def test_bridge_drops_the_arbiter_findings_key(tmp_path: Path) -> None:
+    arbiter = _arbiter_request()
+    payload = _arbiter_payload(
+        arbiter,
+        findings=[{"finding_id": "F-1", "issue": "extra"}],
+    )
+    result = _run(tmp_path / "arbiter-findings", _stdout_cli(json.dumps(payload)), arbiter)
+    assert result.returncode == 0, result.stderr
+    canonical = json.loads(result.stdout)
+    # The arbiter's schema has no findings field, so a model that adds one
+    # must not fail the whole round.
+    assert "findings" not in canonical
+    assert canonical["arbiter_id"] == "arbiter"
+
+
+def test_bridge_still_rejects_other_extra_arbiter_fields(tmp_path: Path) -> None:
+    arbiter = _arbiter_request()
+    payload = _arbiter_payload(arbiter, model="unverified-model")
+    result = _run(tmp_path / "arbiter-extra", _stdout_cli(json.dumps(payload)), arbiter)
+    assert result.returncode != 0
+    assert result.stdout == ""
+
+
+def test_bridge_still_rejects_extra_reviewer_fields(tmp_path: Path) -> None:
+    request = _request()
+    payload = _reviewer_payload(request)
+    payload["summary"] = "extra"
+    result = _run(tmp_path / "reviewer-extra", _stdout_cli(json.dumps(payload)), request)
+    assert result.returncode != 0
+    assert result.stdout == ""
+
+
 def test_bridge_preserves_cli_failure_as_fail_closed(tmp_path: Path) -> None:
     request = _request()
     fake_cli = "import sys\nprint('provider unavailable', file=sys.stderr)\nsys.exit(23)\n"

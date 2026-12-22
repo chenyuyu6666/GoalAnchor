@@ -109,7 +109,28 @@
   配置，最后回退到仓库 `graphify-out/`。本工作区工程图谱迁至
   `<workspace>/Doc/GoalAnchor-Knowledge-Graph/graphify-out/`，仓库不再生成 `graphify-out/`。
 
+### Fixed
+
+- 仲裁者提示词不再要求填写 `findings`：仲裁者的结果结构只有 `summary`/`rationale`，并没有
+  `findings` 字段，而共用的字段规则会要求 verdict 为 WARN/FAIL 时给出非空 `findings`。ZCode
+  桥接按字段集合严格校验，模型一旦照提示多给 `findings`，整轮评审就以「role result has missing
+  or unsupported fields」失败；Codex 路径则把多余键静默丢弃，两个宿主的实际行为并不一致。
+  现在 `findings` 规则只发给结果结构里确实带该字段的评审者与元审核者
+  （`goalanchor/platforms/platform_prompt.py` 的 `field_rules()`），StepCode 的三个原生子代理
+  档案同步生效。
+- ZCode CLI 桥接对仲裁者结果只容忍一个多余的 `findings` 键并丢弃它：该键不属于仲裁者契约，
+  丢弃不会丢掉契约要求的证据（裁决写在 `summary`/`rationale`，发现项由评审者与元审核者承担）。
+  其余多余键（如 `model`）与任何缺失字段仍然照原样失败，评审者与元审核者的严格校验不变。
+- ZCode app-server 桥接补上它文档里承诺的 `strict_binding` 拒绝：该传输不产出 Strict 证明，
+  带 Strict 绑定的请求现在在任何一次 app-server 启动之前被拒绝（此前只有 CLI 桥接做了这个
+  检查）。
+
 ### Verified
+
+- ZCode 仲裁者字段契约修复：pytest 1,580 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
+  Skill bundle sync 通过。四条新断言在修复前均为红灯（提示词契约、StepCode 档案、仲裁者
+  多余 `findings` 键、app-server 的 `strict_binding` 拒绝），修复后转绿；新增
+  `tests/test_zcode_appserver_bridge.py`。
 
 - pytest 1,314 passed / 0 failed / 0 skipped（188.491s，
   `<workspace>/Doc/03_验证与测试/audit/full-suite-0.10.3-post-mcp.xml`）；Ruff、Mypy 43 文件、Skill sync、fixtures

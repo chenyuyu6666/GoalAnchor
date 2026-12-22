@@ -149,12 +149,12 @@ _PROMPT_TEXTS: dict[str, dict[str, str]] = {
             "fences, no prose before or after. Use these exact values: "
         ),
         "shape_line": "Required JSON shape (fill the remaining fields):",
-        "field_rules": (
-            "Field rules: verdict is one of PASS, WARN, FAIL. findings must be a "
-            "non-empty array when verdict is WARN or FAIL and [] when PASS. Each "
-            'finding is {"finding_id": str, "issue": str, "evidence_refs": [str, '
-            'at least one], "decision_impact": str, "remaining_uncertainty": str, '
-            '"source_refs": [str], "status": "OPEN"}.'
+        "verdict_rule": "Field rules: verdict is one of PASS, WARN, FAIL.",
+        "findings_rule": (
+            "findings must be a non-empty array when verdict is WARN or FAIL and [] "
+            'when PASS. Each finding is {"finding_id": str, "issue": str, '
+            '"evidence_refs": [str, at least one], "decision_impact": str, '
+            '"remaining_uncertainty": str, "source_refs": [str], "status": "OPEN"}.'
         ),
         "context_header": "## ReviewContext (immutable, identical for every reviewer)",
         "dispute_header": "## DisputePacket (re-review the same context, no inherited verdict)",
@@ -180,9 +180,10 @@ _PROMPT_TEXTS: dict[str, dict[str, str]] = {
             "必须原样使用以下精确取值: "
         ),
         "shape_line": "必须输出的 JSON 形状(补全其余字段):",
-        "field_rules": (
-            "字段规则:verdict 取 PASS、WARN、FAIL 之一;当 verdict 为 WARN 或 FAIL"
-            " 时,findings 必须是非空数组,PASS 时为 []。每个 finding 的结构为 "
+        "verdict_rule": "字段规则:verdict 取 PASS、WARN、FAIL 之一。",
+        "findings_rule": (
+            "当 verdict 为 WARN 或 FAIL 时,findings 必须是非空数组,PASS 时为 []。"
+            "每个 finding 的结构为 "
             '{"finding_id": 字符串, "issue": 字符串, "evidence_refs": [字符串,至少'
             ' 一条], "decision_impact": 字符串, "remaining_uncertainty": 字符串, '
             '"source_refs": [字符串], "status": "OPEN"}。'
@@ -213,6 +214,26 @@ _META_SHAPE = (
     '"<use the exact fingerprint below>", "agrees_with_arbiter": true, '
     '"isolated": true}'
 )
+
+
+def field_rules(role: AgentRole, *, language: str = "en") -> list[str]:
+    """Return the field rules that apply to one role.
+
+    The arbiter's result schema has no ``findings`` field.  Telling it to
+    emit one makes the model answer with a field the strict field-set check
+    rejects, so the findings rule is only shown to the roles whose schema
+    actually carries the field.
+    """
+
+    if language not in _PROMPT_LANGUAGES:
+        raise AgentRuntimeError(
+            f"language must be one of: {', '.join(_PROMPT_LANGUAGES)}"
+        )
+    texts = _PROMPT_TEXTS[language]
+    rules = [texts["verdict_rule"]]
+    if role in (AgentRole.REVIEWER, AgentRole.META_REVIEWER):
+        rules.append(texts["findings_rule"])
+    return rules
 
 
 def render_agent_prompt(request: AgentRequest, *, language: str = "en") -> str:
@@ -255,7 +276,7 @@ def render_agent_prompt(request: AgentRequest, *, language: str = "en") -> str:
         "",
         shape,
         "",
-        texts["field_rules"],
+        *field_rules(role, language=language),
         "",
         texts["context_header"],
         "",

@@ -73,6 +73,10 @@ def _build_client_factory() -> tuple[Callable[[str], ProbeClient], Path]:
 def run_request(request: Any, client_factory: Callable[[str], ProbeClient]) -> dict[str, Any]:
     from goalanchor.platforms.platform_prompt import render_agent_prompt
 
+    # Refused before the app-server is launched, exactly as the CLI bridge
+    # does: this transport never produces Strict proof.
+    if request.context.strict_binding is not None:
+        raise AgentRuntimeError("Strict review proof is unavailable through the ZCode app-server bridge")
     prompt = render_agent_prompt(request, language="en")
     if len(prompt.encode("utf-8")) > 28_000:
         raise AgentRuntimeError("ZCode prompt exceeds the safe transport limit")

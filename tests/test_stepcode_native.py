@@ -166,6 +166,11 @@ def test_review_profiles_carry_the_role_contract() -> None:
     # The arbiter contract has no findings field; the reviewer contract has.
     assert '"findings"' not in arbiter
     assert '"findings"' in render_profile("reviewer")
+    # The field rule follows the schema: only the roles whose result carries
+    # findings are told to fill them in.
+    assert "findings must be a non-empty array" not in arbiter
+    assert "findings must be a non-empty array" in render_profile("reviewer")
+    assert "findings must be a non-empty array" in render_profile("meta_reviewer")
 
 
 def test_plugin_manifest_declares_the_skill_directory() -> None:
