@@ -6,7 +6,9 @@
 ## [未发布]
 
 以下内容属于 `v0.10.3` 之后、尚未进入新版本的维护线，不会出现在已发布
-`v0.10.3` 的 wheel/sdist 中。相关改动已通过 PR #59 合入 `master`（GitHub `f2518a2`；Gitee `1253b0c`）；PR 使用 squash 合并，未重写历史。
+`v0.10.3` 的 wheel/sdist 中。相关改动已通过 PR #59、#60、#62、#63、#64 合入 `master`
+（GitHub `f2518a2` → `0b87e69` → `1c991c3` → `93f6462`；Gitee 同步提交 `1253b0c` →
+`16eb758` → `7df0444` → `2d31a86`）；PR 使用 squash 合并，未重写历史。
 
 ### Added
 
@@ -111,7 +113,7 @@
 
 ### Fixed
 
-- 仲裁者提示词不再要求填写 `findings`：仲裁者的结果结构只有 `summary`/`rationale`，并没有
+- 仲裁者提示词不再要求填写 `findings`（PR #64）：仲裁者的结果结构只有 `summary`/`rationale`，并没有
   `findings` 字段，而共用的字段规则会要求 verdict 为 WARN/FAIL 时给出非空 `findings`。ZCode
   桥接按字段集合严格校验，模型一旦照提示多给 `findings`，整轮评审就以「role result has missing
   or unsupported fields」失败；Codex 路径则把多余键静默丢弃，两个宿主的实际行为并不一致。
@@ -127,7 +129,7 @@
 
 ### Verified
 
-- ZCode 仲裁者字段契约修复：pytest 1,580 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
+- ZCode 仲裁者字段契约修复（PR #64）：pytest 1,580 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
   Skill bundle sync 通过。四条新断言在修复前均为红灯（提示词契约、StepCode 档案、仲裁者
   多余 `findings` 键、app-server 的 `strict_binding` 拒绝），修复后转绿；新增
   `tests/test_zcode_appserver_bridge.py`。

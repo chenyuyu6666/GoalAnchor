@@ -199,9 +199,10 @@ Strict question、approval、reconcile 和 closure 强制能力仍需独立验�
 2026-12-20 通过 `scripts/zcode_appserver_bridge.py` 运行 GoalAnchor `review-cycle` 时，
 两名 reviewer 结果校验通过，但 arbiter 返回额外 `findings` 字段被严格字段集校验拒绝
 （`role result has missing or unsupported fields`），四角色链路未完成；上述四角色证据
-使用原始逐角色提示直接经 app-server 取证。该字段契约已修复：仲裁者提示词不再要求
+使用原始逐角色提示直接经 app-server 取证。该字段契约已修复（PR #64）：仲裁者提示词不再要求
 `findings`（只有结果结构带该字段的评审者与元审核者才收到这条规则），ZCode 桥接也只容忍
-这一个多余键；真实宿主上的四角色链路仍待重新取证。
+这一个多余键，app-server 桥接同时补上 `strict_binding` 的启动前拒绝；真实宿主上的四角色
+链路仍待重新取证。
 
 当前源码另有零依赖的 `python -m goalanchor.mcp_server`，通过 MCP 暴露只读 gate 和能力
 查询；它不授权、不做模型审核、也不拦截宿主工具。ZCode 3.18.2 / CLI 0.17.1 已通过
