@@ -112,6 +112,38 @@ selects stdio, so this example intentionally omits a `type` field. Use an
 absolute interpreter path when Antigravity does not inherit your PATH. The
 native installer prefers the plugin path and uses the venv interpreter.
 
+### WorkBuddy, MiniMax Code, StepCode
+
+These three hosts read their MCP servers from their own configuration, and the
+GoalAnchor CLI merges one read-only server into it without touching anything
+else the user configured:
+
+```text
+python -m goalanchor mcp --target workbuddy --dry-run --json
+python -m goalanchor mcp --target minimax --dry-run --json
+python -m goalanchor mcp --target stepcode --dry-run --json
+```
+
+| Host | Configuration file | Shape |
+|---|---|---|
+| WorkBuddy | `~/.workbuddy/mcp.json` | `mcpServers` object (`magpie` and other entries are preserved) |
+| MiniMax Code | `~/.minimax/mcp.json` | `mcpServers` object (`node_repl` and other entries are preserved) |
+| StepCode | `~/.stepcode/config.toml` | `[mcp_servers.goalanchor]` table, merged textually so unrelated keys, tables and comments survive |
+
+StepCode discovers Skills through the top-level `skills` array of the same
+`config.toml` (an array item is a directory that holds `<name>/SKILL.md`
+folders, the same convention its plugin manifests use). The same command
+registers that Skill root, so a Skill installed with
+`python -m goalanchor install --target stepcode` is actually discovered.
+
+Writes are atomic (temporary file plus `os.replace`), the previous file is kept
+as `.bak`, and repeating the command reports `changed: false`. If StepCode
+declares `mcp_servers` as an inline table instead of a `[mcp_servers]` table,
+the registration fails with an explicit error and the file is left unchanged.
+
+None of these three hosts has a hook or plugin enforcement layer, so the MCP
+server is the only machine-readable surface GoalAnchor provides there.
+
 ### Any MCP host (generic)
 
 Copy [goalanchor.mcp.json](goalanchor.mcp.json), whose shape is the common one:

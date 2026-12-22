@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from ._hosts import MCP_TARGETS
+
 SKILL_ID = "goalanchor"
 _SKILL_FILE = "SKILL.md"
 
@@ -96,6 +98,34 @@ HOSTS: dict[str, HostSpec] = {
         user_dir=str(Path(".config") / "opencode"),
         project_dir=(".opencode", "skills"),
         notes="OpenCode project or user skills root",
+    ),
+    "workbuddy": HostSpec(
+        name="workbuddy",
+        user_env=None,
+        user_dir=".workbuddy",
+        project_dir=(".workbuddy", "skills"),
+        notes="WorkBuddy project or user skills root",
+    ),
+    "minimax": HostSpec(
+        name="minimax",
+        user_env=None,
+        user_dir=".minimax",
+        project_dir=(".minimax", "skills"),
+        notes="MiniMax Code project or user skills root",
+    ),
+    # StepCode discovers skills in its own directory, next to the agent
+    # directory and in the shared Agent Skills root; the ``skills`` array of
+    # config.toml is an extra entry, not the discovery mechanism.
+    "stepcode": HostSpec(
+        name="stepcode",
+        user_env=None,
+        user_dir=".stepcode",
+        project_dir=(".stepcode", "skills"),
+        notes=(
+            "StepCode skills root (~/.stepcode/skills); the host also scans "
+            "~/.stepcode/agent/skills, <project>/.stepcode/skills and "
+            "~/.agents/skills"
+        ),
     ),
     "pi": HostSpec(
         name="pi",
@@ -250,6 +280,15 @@ def validate_skill_directory(skill_dir: str | Path) -> dict[str, str | int]:
     }
 
 
+def _link_target(path: Path) -> str:
+    """Return the raw target of a symbolic link."""
+
+    try:
+        return os.readlink(path)
+    except OSError:
+        return str(path)
+
+
 def install_skill(
     target: str,
     *,
@@ -260,9 +299,16 @@ def install_skill(
     environ: Mapping[str, str] | None = None,
     home: str | Path | None = None,
     force: bool = False,
+    replace_link: bool = False,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Install the standalone skill bundle without overwriting by default."""
+    """Install the standalone skill bundle without overwriting by default.
+
+    A destination that is a symbolic link is never written through, because the
+    link may point into a skill library that other hosts share and mutating it
+    would edit a tree GoalAnchor does not own.  ``replace_link`` swaps the link
+    for a GoalAnchor-owned copy and leaves the link target untouched.
+    """
 
     source_dir = find_skill_source(source)
     source_report = validate_skill_directory(source_dir)
@@ -274,7 +320,16 @@ def install_skill(
         environ=environ,
         home=home,
     )
-    if target_dir.exists() and not force:
+    linked = target_dir.is_symlink()
+    link_target = _link_target(target_dir) if linked else None
+    if linked and not replace_link:
+        raise FileExistsError(
+            f"destination is a symlink to {link_target}; GoalAnchor does not write "
+            "through links. Use --replace-link to replace it with a "
+            "GoalAnchor-owned copy, or point --destination at the directory you "
+            "want to update in place."
+        )
+    if target_dir.exists() and not (force or replace_link):
         raise FileExistsError(
             f"destination already exists: {target_dir}; use --force only when replacement is intended"
         )
@@ -284,14 +339,70 @@ def install_skill(
         "source": source_report,
         "destination": str(target_dir),
         "dry_run": dry_run,
-        "replaced": target_dir.exists(),
+        "replaced": linked or target_dir.exists(),
+        "replaced_symlink": link_target if linked else None,
     }
     if dry_run:
         return result
 
     target_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_dir, target_dir, dirs_exist_ok=force)
+    if linked:
+        # Remove only the link itself; the directory it pointed at stays intact.
+        target_dir.unlink()
+        shutil.copytree(source_dir, target_dir)
+    else:
+        shutil.copytree(source_dir, target_dir, dirs_exist_ok=force)
     result["installed"] = validate_skill_directory(target_dir)
+    return result
+
+
+def uninstall_skill(
+    target: str,
+    *,
+    scope: str = "user",
+    project_root: str | Path | None = None,
+    destination: str | Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    home: str | Path | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Remove a GoalAnchor-owned skill installation.
+
+    Only a real directory that validates as the GoalAnchor Skill is removed.
+    A symlinked destination is refused because it belongs to whatever the link
+    points at, not to GoalAnchor.
+    """
+
+    target_dir = resolve_destination(
+        target,
+        scope=scope,
+        project_root=project_root,
+        destination=destination,
+        environ=environ,
+        home=home,
+    )
+    result: dict[str, object] = {
+        "target": target,
+        "scope": scope,
+        "destination": str(target_dir),
+        "dry_run": dry_run,
+        "removed": False,
+    }
+    if target_dir.is_symlink():
+        raise ValueError(
+            f"refusing to remove {target_dir}: it is a symlink to "
+            f"{_link_target(target_dir)}, not a GoalAnchor-owned install"
+        )
+    if not target_dir.is_dir():
+        result["reason"] = "not installed"
+        return result
+    installed = validate_skill_directory(target_dir)
+    result["installed"] = installed
+    if dry_run:
+        result["reason"] = "dry run"
+        return result
+    shutil.rmtree(target_dir)
+    result["removed"] = True
     return result
 
 
@@ -324,6 +435,8 @@ def check_install(
         "source": source_report,
         "destination": installed_report,
         "match": source_report["sha256"] == installed_report["sha256"],
+        "owned": not destination_dir.is_symlink(),
+        "link_target": _link_target(destination_dir) if destination_dir.is_symlink() else None,
     }
 
 
@@ -338,7 +451,7 @@ def _parser() -> argparse.ArgumentParser:
         "antigravity",
         help="install/verify GoalAnchor + Graphify in Google Antigravity",
     )
-    for command in ("install", "check"):
+    for command in ("install", "check", "uninstall"):
         sub = subparsers.add_parser(command)
         sub.add_argument("--target", required=True, choices=sorted(HOSTS))
         sub.add_argument("--scope", choices=("user", "project"), default="user")
@@ -352,6 +465,16 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--json", action="store_true", help="emit machine-readable JSON")
         if command == "install":
             sub.add_argument("--force", action="store_true")
+            sub.add_argument(
+                "--replace-link",
+                action="store_true",
+                help=(
+                    "replace a symlinked destination with a GoalAnchor-owned copy; "
+                    "the link target is left untouched"
+                ),
+            )
+            sub.add_argument("--dry-run", action="store_true")
+        if command == "uninstall":
             sub.add_argument("--dry-run", action="store_true")
     gate = subparsers.add_parser(
         "gate", help="evaluate a serialized GoalAnchor PLAN/VERIFY/EXECUTE/EVIDENCE record"
@@ -438,6 +561,28 @@ def _parser() -> argparse.ArgumentParser:
         choices=("en", "zh"),
         help="prompt prose language; headers and schema stay machine-anchored",
     )
+    mcp_parser = subparsers.add_parser(
+        "mcp",
+        help="register the GoalAnchor MCP server in a host's native configuration",
+    )
+    mcp_parser.add_argument("--target", required=True, choices=list(MCP_TARGETS))
+    mcp_parser.add_argument("--scope", choices=("user", "project"), default="user")
+    mcp_parser.add_argument("--project-root", type=Path)
+    mcp_parser.add_argument(
+        "--python",
+        default="python",
+        help="interpreter that starts the MCP server (default: python)",
+    )
+    mcp_parser.add_argument("--dry-run", action="store_true")
+    mcp_parser.add_argument(
+        "--register-skills",
+        action="store_true",
+        help=(
+            "also list the Skill root in the host config; only hosts that need "
+            "the extra entry benefit, because the usual roots are auto-discovered"
+        ),
+    )
+    mcp_parser.add_argument("--json", action="store_true")
     return parser
 
 
@@ -975,6 +1120,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         from ._antigravity.cli import main as antigravity_main
 
         return antigravity_main(arguments[1:])
+    if arguments and arguments[0] == "stepcode":
+        from ._stepcode.cli import main as stepcode_main
+
+        return stepcode_main(arguments[1:])
+    if arguments and arguments[0] == "workbuddy":
+        from ._workbuddy.cli import main as workbuddy_main
+
+        return workbuddy_main(arguments[1:])
+    if arguments and arguments[0] == "minimax":
+        from ._minimax_code.cli import main as minimax_main
+
+        return minimax_main(arguments[1:])
     args = _parser().parse_args(arguments)
     try:
         if args.command == "gate":
@@ -999,6 +1156,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "review-prompt":
             print(_run_review_prompt(args))
             return 0
+        if args.command == "mcp":
+            from ._hosts import register_mcp
+
+            result = register_mcp(
+                args.target,
+                scope=args.scope,
+                project_root=args.project_root,
+                python=args.python,
+                dry_run=args.dry_run,
+            )
+            print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
+            return 0
         kwargs = {
             "target": args.target,
             "scope": args.scope,
@@ -1010,6 +1179,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = install_skill(
                 **kwargs,
                 force=args.force,
+                replace_link=args.replace_link,
+                dry_run=args.dry_run,
+            )
+        elif args.command == "uninstall":
+            result = uninstall_skill(
+                target=args.target,
+                scope=args.scope,
+                project_root=args.project_root,
+                destination=args.destination,
                 dry_run=args.dry_run,
             )
         else:
@@ -1035,5 +1213,6 @@ __all__ = [
     "install_skill",
     "main",
     "resolve_destination",
+    "uninstall_skill",
     "validate_skill_directory",
 ]

@@ -10,6 +10,39 @@
 
 ### Added
 
+- WorkBuddy、MiniMax Code、StepCode 三个宿主改为**原生接入**：各自使用宿主自己的工具调用
+  拦截面，而不是只落一个 Skill 文件。
+  - WorkBuddy：`python -m goalanchor workbuddy install|verify|uninstall` 写
+    `~/.workbuddy/settings.json` 的 `hooks.PreToolUse`（`matcher` 为正则，决策用
+    `permissionDecision` = `deny`/`ask`/`allow`）、`.codebuddy-plugin/plugin.json` 插件包、
+    Skill 与 `~/.workbuddy/mcp.json`。
+  - MiniMax Code：`python -m goalanchor minimax install|verify|uninstall` 写
+    `~/.minimax/hooks.json`（顶层 `"enabled": true`）、`.minimax-plugin/plugin.json` 插件包
+    （含 `servers.mcp.json`）、主 agent 的 Skill 根目录 `~/.minimax/agents/mavis/skills`。
+  - StepCode：`python -m goalanchor stepcode install|verify|uninstall` 写 `step.plugin.json`
+    插件包、`~/.stepcode/agent/agents/goalanchor-{reviewer,arbiter,meta-reviewer}.md` 三个原生
+    审核子代理、`~/.stepcode/agent/extensions/goalanchor-guard.mjs` 拦截扩展
+    （`pi.on('tool_call')` 返回 `{block:true}` 即被宿主拒绝）与 `config.toml` 的
+    `[mcp_servers.goalanchor]`。
+  - 三个安装器默认 `--enforcement audit`（只记录不拦截），确认宿主行为后再切 `enforce`；
+    只读工具永远放行，未知工具按变更类 fail-closed。
+  - 强制等级按宿主契约登记：WorkBuddy/MiniMax Code 的 `hooks` 模式为 `LIMITED`，
+    StepCode 的 `extension` 模式为 `LIMITED`；真实会话中的宿主拒绝事件尚未采集。
+- 新增 `goalanchor install --target <host>` 的 `--replace-link` 与 `goalanchor uninstall
+  --target <host>`：目标是符号链接时安装器**拒绝写穿**（避免改动 magpie 共享技能库等他人
+  管理的目录），只有显式 `--replace-link` 才会把链接换成 GoalAnchor 自有副本且不触碰链接目标；
+  卸载只删除通过校验的 GoalAnchor 自有目录，遇到符号链接直接拒绝。
+- 新增 `goalanchor/_grants.py`：跨进程一次性授权库成为宿主无关的共享实现，Antigravity、
+  WorkBuddy、MiniMax Code、StepCode 共用；`goalanchor_preflight` 新增 `host` 参数
+  （`antigravity`/`workbuddy`/`minimax`/`stepcode`），授权按宿主分库，互不通用。
+- 新增 `python -m goalanchor mcp --target <workbuddy|minimax|stepcode>`：把只读
+  `goalanchor.mcp_server` 合并进宿主原生配置（`~/.workbuddy/mcp.json`、
+  `~/.minimax/mcp.json`、`~/.stepcode/config.toml` 的 `mcp_servers`），保留用户已有的
+  `magpie`/`node_repl` 等条目；StepCode 的 Skill 发现由 `config.toml` 顶层 `skills` 数组驱动，
+  同一条命令一并登记 Skill 根目录。写入原子（`.bak` 备份 + `os.replace`）且幂等，
+  `config.toml` 内联 `mcp_servers` 表时明确失败并保持原文件不变。StepCode 的 `skills`
+  数组改为可选（`--register-skills`）：宿主的 `~/.stepcode/skills`、`<项目>/.stepcode/skills`
+  会被自动发现，再登记一次反而会让同一 Skill 出现两份。
 - 零依赖 stdio MCP server：通过 NDJSON JSON-RPC 暴露 `goalanchor_gate`、
   `goalanchor_preflight` 与 `goalanchor_capabilities`；preflight 只签发宿主 hook
   可消费的一次性 operation grant，不执行宿主工具。附带通用与 ZCode 注册样例。
@@ -100,12 +133,32 @@
   0 工具调用、2,414 tokens；CLI 二进制 SHA-256 已变更。证据为
   `<workspace>/Doc/03_验证与测试/audit/zcode-protocol-{preflight,send}-20261117.json`。桌面四角色审核与签名工作流 demo
   仍是 3.16.3 / CLI 0.17.0 的证据。
+- 2026-12-20 ZCode 3.18.2 / CLI 0.17.1 复验：协议预检 `PREFLIGHT_VERIFIED`，使用
+  `magpie` / `auto/deepseek-v4.1-flash` / `medium` 完成无工具回合（`resultType=success`、
+  0 工具调用、2,510 tokens / 16.218s）；项目 `.zcode/config.json` 的 `goalanchor` MCP
+  server 经 `workspace/mcp/trust` 后由 `mcp/list` 报告 `connected`、`toolCount=3`、
+  `protocolEra=legacy`；四角色合成审核（reviewer-1/2、arbiter、meta_reviewer，
+  `magpie/auto/glm-5.3-flash/high`）经 app-server 全部返回 `FAIL` 且 packet digest 一致
+  （合计 12,639 tokens）。证据为
+  `<workspace>/Doc/03_验证与测试/audit/zcode-protocol-{preflight,send}-20261220.json`、
+  `zcode-mcp-load-20261220.json` 与 `zcode-appserver-four-role-review-20261220.json`。
+  桌面 UI 四角色与签名工作流 demo 仍为 3.16.3 / CLI 0.17.0 证据。
+- 新增固定代表性效率任务集
+  `<workspace>/Doc/03_验证与测试/audit/efficiency-task-set-v1.json`：冻结 LOW/MEDIUM/HIGH
+  三个 no-tool 单轮任务（与 `scripts/run_real_efficiency_samples.py` 文案一致）并定义
+  UNKNOWN/reconcile 档；UNKNOWN/reconcile 仍为 `NOT_RUN`，不伪造 token。
 
 ### Known limitations
 
-- MCP server 尚未被 ZCode 等原生宿主实际加载；仅完成进程级单元/手工协议验证。
+- MCP server 已在 ZCode 3.18.2 / CLI 0.17.1 上通过 app-server `mcp/list` 验证加载
+  （`goalanchor` `connected`、`toolCount=3`）；桌面 UI 内 MCP 工具调用与其他宿主的实际加载仍未验证。
 - MCP 只读 gate 不授权、不做模型审核，也不阻止宿主自己的未批准工具调用。
 - ZCode 的桌面四角色审核与签名工作流 demo，尚未在当前安装版本上复跑。
+- ZCode 2026-12-20 复验中 `ark-code-latest/low` 一次 send 返回 `turn.failed`
+  （UNCLASSIFIED），`magpie/auto/deepseek-v4.1-flash/medium` 成功。
+- `scripts/zcode_appserver_bridge.py` 经 GoalAnchor `review-cycle` 运行四角色时，arbiter
+  返回的额外 `findings` 字段被严格字段集校验拒绝，四角色链路尚未完整跑通；四角色证据
+  使用原始逐角色提示经 app-server 取证。
 - Codex 的原生 UI 与签名 account 溯源仍未验证；real-review 的 `turn_status=TIMEOUT`
   是既有客户端等待边界，不是回归。
 - EfficiencyRuntime 已接入操作边界，Codex App Server 已提供真实 tokenUsage/耗时

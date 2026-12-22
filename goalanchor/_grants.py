@@ -1,0 +1,214 @@
+"""Cross-process one-time grants shared by the host hook adapters.
+
+Every native host that intercepts a tool call runs the gate as a separate
+process, so an in-memory authorization ledger cannot be shared between the
+process that issues the grant and the process that consumes it.  This module
+stores grants in a small SQLite database that both sides open.
+
+The store is host neutral: the caller decides where the file lives, so a host
+adapter can keep its grants next to its own configuration instead of in a
+shared location.  A grant is bound to a conversation/session id and a model,
+matches one exact operation signature and is consumed on first use.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+import uuid
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+DEFAULT_TTL_SECONDS = 600
+
+#: Directory name each native host uses below ``<project>/.goalanchor``.
+GRANT_STORE_DIRS = {
+    "antigravity": "antigravity",
+    "workbuddy": "workbuddy",
+    "minimax": "minimax",
+    "stepcode": "stepcode",
+}
+
+
+def nearest_project_root(start: str | Path | None = None) -> Path:
+    """Return the nearest directory that looks like a project root."""
+
+    base = Path(start or Path.cwd()).resolve()
+    if base.is_file():
+        base = base.parent
+    for candidate in (base, *base.parents):
+        if (candidate / ".git").exists() or (candidate / "pyproject.toml").exists():
+            return candidate
+    return base
+
+
+def host_store_path(host: str, *, project_root: str | Path | None = None) -> Path:
+    """Return the grant store a native host reads.
+
+    Every host keeps its own store below ``<project>/.goalanchor`` so a grant
+    issued for one host can never be consumed by another.
+    """
+
+    key = host.strip().lower()
+    if key not in GRANT_STORE_DIRS:
+        allowed = ", ".join(sorted(GRANT_STORE_DIRS))
+        raise ValueError(f"unknown grant host {host!r}; choose one of: {allowed}")
+    if key == "antigravity":
+        # Antigravity keeps its store behind an environment override, so the
+        # hook and the MCP server must agree on the same file.
+        from ._antigravity.grants import store_path as antigravity_store
+
+        return antigravity_store()
+    base = nearest_project_root(project_root)
+    return base / ".goalanchor" / GRANT_STORE_DIRS[key] / "grants.sqlite3"
+
+
+def signature(tool: str, input_data: Mapping[str, Any]) -> str:
+    """Return the exact-match signature of one tool operation."""
+
+    payload = json.dumps(
+        {"tool": tool, "input": input_data},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA busy_timeout=10000")
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS grants (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL,
+            model TEXT NOT NULL,
+            signature TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            consumed INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS grants_lookup "
+        "ON grants (conversation_id, model, signature, consumed, expires_at)"
+    )
+    connection.commit()
+    return connection
+
+
+def issue(
+    store_path: str | Path,
+    conversation_id: str,
+    model: str,
+    operations: Iterable[Mapping[str, Any]],
+    *,
+    ttl_seconds: int = DEFAULT_TTL_SECONDS,
+) -> list[dict[str, Any]]:
+    """Record one-time grants for *operations* and return what was issued."""
+
+    conversation_id = conversation_id.strip() or "*"
+    model = model.strip() or "*"
+    now = time.time()
+    expires = now + max(1, int(ttl_seconds))
+    issued: list[dict[str, Any]] = []
+    connection = _connect(Path(store_path))
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        for operation in operations:
+            tool = operation.get("tool")
+            input_data = operation.get("input")
+            if not isinstance(tool, str) or not tool.strip():
+                raise ValueError("operation.tool must be a non-empty string")
+            if not isinstance(input_data, Mapping):
+                raise ValueError("operation.input must be an object")
+            grant_id = uuid.uuid4().hex
+            sig = signature(tool, input_data)
+            connection.execute(
+                "INSERT INTO grants "
+                "(id, conversation_id, model, signature, tool, created_at, expires_at, consumed) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                (grant_id, conversation_id, model, sig, tool, now, expires),
+            )
+            issued.append(
+                {"id": grant_id, "tool": tool, "signature": sig, "expires_at": expires}
+            )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+    return issued
+
+
+def consume(
+    store_path: str | Path,
+    conversation_id: str,
+    model: str,
+    tool: str,
+    input_data: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Consume one matching grant, or return ``None`` when there is none."""
+
+    conversation_id = conversation_id.strip()
+    model = model.strip()
+    if not conversation_id or not model:
+        return None
+    sig = signature(tool, input_data)
+    now = time.time()
+    connection = _connect(Path(store_path))
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, tool, signature, expires_at FROM grants "
+            "WHERE (conversation_id = ? OR conversation_id = '*') "
+            "AND (model = ? OR model = '*') AND signature = ? "
+            "AND consumed = 0 AND expires_at > ? "
+            "ORDER BY created_at ASC LIMIT 1",
+            (conversation_id, model, sig, now),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return None
+        connection.execute("UPDATE grants SET consumed = 1 WHERE id = ?", (row["id"],))
+        connection.commit()
+        return {
+            "id": row["id"],
+            "tool": row["tool"],
+            "signature": row["signature"],
+            "expires_at": row["expires_at"],
+        }
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def cleanup(store_path: str | Path) -> int:
+    """Delete expired or consumed grants; returns the number removed."""
+
+    path = Path(store_path)
+    if not path.exists():
+        return 0
+    connection = _connect(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.execute(
+            "DELETE FROM grants WHERE consumed = 1 OR expires_at <= ?",
+            (time.time(),),
+        )
+        connection.commit()
+        return int(cursor.rowcount)
+    finally:
+        connection.close()

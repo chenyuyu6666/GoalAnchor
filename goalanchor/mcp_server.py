@@ -85,16 +85,23 @@ def _tool_specs() -> list[dict[str, Any]]:
             "description": (
                 "Validate a complete GoalAnchor preflight record (PLAN contract, work items, "
                 "structure review, VERIFY and EXECUTE records, and exact operations). If it "
-                "passes, issue one-time grants for the exact {tool, input} operations. "
-                "Antigravity's PreToolUse hook consumes a grant once; the MCP server never "
-                "executes a host tool. conversation_id/model are optional bindings; when "
-                "omitted, the grant is bound to the exact operation and TTL only."
+                "passes, issue one-time grants for the exact {tool, input} operations in the "
+                "grant store of the selected host. A native host gate (Antigravity's "
+                "PreToolUse hook, WorkBuddy's settings hook, the MiniMax Code hook, the "
+                "StepCode extension) consumes a grant once; the MCP server never executes a "
+                "host tool. conversation_id/model are optional bindings; when omitted, the "
+                "grant is bound to the exact operation and TTL only."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "conversation_id": {"type": "string"},
                     "model": {"type": "string"},
+                    "host": {
+                        "type": "string",
+                        "enum": ["antigravity", "workbuddy", "minimax", "stepcode"],
+                        "description": "native host whose grant store receives the grants",
+                    },
                     "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
                     "record": {"type": "object"},
                 },
@@ -136,7 +143,7 @@ def _call_tool(name: str, arguments: Any) -> dict[str, Any]:
         }
         return _text_result(json.dumps(payload, ensure_ascii=False, indent=1))
     if name == "goalanchor_preflight":
-        from ._antigravity.grants import issue
+        from ._grants import GRANT_STORE_DIRS, host_store_path, issue
         from .pi_desktop import evaluate_preflight
 
         conversation_id = args.get("conversation_id", "")
@@ -145,6 +152,12 @@ def _call_tool(name: str, arguments: Any) -> dict[str, Any]:
         model = args.get("model", "")
         if not isinstance(model, str):
             raise ValueError("model must be a string when provided")
+        host = args.get("host", "antigravity")
+        if not isinstance(host, str):
+            raise ValueError("host must be a string when provided")
+        if host.strip().lower() not in GRANT_STORE_DIRS:
+            allowed = ", ".join(sorted(GRANT_STORE_DIRS))
+            raise ValueError(f"unknown grant host {host!r}; choose one of: {allowed}")
         ttl = args.get("ttl_seconds", 600)
         if not isinstance(ttl, int) or isinstance(ttl, bool) or not 1 <= ttl <= 3600:
             raise ValueError("ttl_seconds must be an integer in 1..3600")
@@ -162,10 +175,17 @@ def _call_tool(name: str, arguments: Any) -> dict[str, Any]:
                 ),
                 is_error=True,
             )
-        issued = issue(conversation_id, model, result["operations"], ttl_seconds=ttl)
+        issued = issue(
+            host_store_path(host),
+            conversation_id,
+            model,
+            result["operations"],
+            ttl_seconds=ttl,
+        )
         return _text_result(
             json.dumps(
-                {"passed": True, "grants": issued, "operations": result["operations"]},
+                {"passed": True, "host": host.strip().lower(), "grants": issued,
+                 "operations": result["operations"]},
                 ensure_ascii=False,
                 indent=1,
             )
