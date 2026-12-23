@@ -350,7 +350,7 @@ CodeBuddy Code CLI 2.191.1 上采集到（证据见
 |---|---|---|---|---|
 | WorkBuddy | `~/.workbuddy/skills`（项目 `.workbuddy/skills`） | `~/.workbuddy/settings.json` → `hooks.PreToolUse`；`matcher` 是正则，命中后执行命令型 hook，可用 `permissionDecision` = `deny` / `ask` / `allow` | `~/.workbuddy/mcp.json` | `hooks` 模式 `LIMITED` |
 | MiniMax Code | `~/.minimax/agents/mavis/skills`（主 agent 根目录优先级最高）、`~/.minimax/skills`（项目 `.minimax/skills`） | `~/.minimax/hooks.json`（顶层需 `"enabled": true`）或插件内 `hooks/hooks.json`；**门控不注册 `matcher`**——宿主把 matcher 当"精确候选"而不是正则，写 `mcp__.+` 会让每个 MCP 调用绕过门控；不带 matcher 时宿主对每次工具调用都跑处理器，由门控自己判定哪些调用需要授权 | 插件 `servers.mcp.json`（带 `GOALANCHOR_HOST`） | `hooks` 模式 `LIMITED` |
-| StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`<项目>/.stepcode/skills`、`~/.agents/skills` | `~/.stepcode/agent/extensions/goalanchor-guard.mjs`：`pi.on('tool_call')` 返回 `{block: true}` 即被宿主拒绝 | `~/.stepcode/config.toml` → `[mcp_servers.goalanchor]` | `extension` 模式 `LIMITED` |
+| StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`<项目>/.stepcode/skills`、`~/.agents/skills` | `~/.stepcode/agent/extensions/goalanchor-guard.mjs`：`pi.on('tool_call')` 返回 `{block: true}` 即被宿主拒绝；`audit`/`off` 不拦截，只有 `enforce` 才在助手跑起来并拒绝时拦下 | `~/.stepcode/config.toml` → `[mcp_servers.goalanchor]`（带 `GOALANCHOR_HOST`） | `extension` 模式 `LIMITED` |
 
 **MiniMax Code 的宿主语义与另外两个不同**，门控按它的语义写：
 
