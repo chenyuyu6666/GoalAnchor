@@ -82,6 +82,7 @@ def register_mcp(
         result = register_mcp_json(
             config_root / "mcp.json",
             python=python,
+            host=normalized,
             dry_run=dry_run,
         )
 

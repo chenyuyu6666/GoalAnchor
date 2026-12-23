@@ -20,6 +20,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .._grants import HOST_ENV
+
 SERVER_NAME = "goalanchor"
 SERVER_ARGS: tuple[str, ...] = ("-m", "goalanchor.mcp_server")
 
@@ -298,7 +300,14 @@ def register_stepcode(
     merged = merge_mcp_server(
         text,
         SERVER_NAME,
-        {"command": python, "args": list(SERVER_ARGS)},
+        {
+            "command": python,
+            "args": list(SERVER_ARGS),
+            # The MCP server has to know which host it serves: without it, a
+            # grant it issues lands in the store of a host whose gate never
+            # reads it.
+            "env": {HOST_ENV: "stepcode"},
+        },
     )
     registered_skills: list[str] = []
     if skill_root is not None:

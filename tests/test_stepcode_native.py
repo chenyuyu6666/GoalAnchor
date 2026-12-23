@@ -489,6 +489,21 @@ def test_plugin_manifest_declares_the_skill_directory() -> None:
     assert "mcpServers" not in manifest
 
 
+def test_the_mcp_entry_names_the_host_it_serves(tmp_path: Path) -> None:
+    """The MCP server writes its grants into one host's store.
+
+    Without the host in the environment it falls back to Antigravity, so a
+    grant issued from StepCode lands in a store that no StepCode gate reads.
+    """
+
+    home = tmp_path / "home"
+
+    install(scope="user", home=home, skill_source=SOURCE)
+
+    config = (home / ".stepcode" / "config.toml").read_text(encoding="utf-8")
+    assert 'GOALANCHOR_HOST = "stepcode"' in config
+
+
 def test_install_writes_the_native_assets_and_is_idempotent(tmp_path: Path) -> None:
     home = tmp_path / "home"
 

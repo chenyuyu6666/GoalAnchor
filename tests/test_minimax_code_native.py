@@ -792,6 +792,29 @@ def test_verify_reports_the_installed_enforcement_mode(tmp_path: Path) -> None:
     assert report["enforcement"] == "enforce"
 
 
+def test_the_mcp_entry_names_the_host_it_serves(tmp_path: Path) -> None:
+    """The MCP server writes its grants into one host's store.
+
+    Without the host in the environment it falls back to Antigravity, so a
+    grant issued from MiniMax Code lands in a store that no MiniMax gate
+    reads.
+    """
+
+    data_dir = tmp_path / "minimax"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+
+    # The plugin package carries the MCP declaration the host loads.
+    plugin_mcp = data_dir / "plugins" / "goalanchor" / "servers.mcp.json"
+    servers = json.loads(plugin_mcp.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers["goalanchor"]["env"]["GOALANCHOR_HOST"] == "minimax"
+
+    # The opt-in user scope entry carries it as well.
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE, with_user_mcp=True)
+    servers = json.loads((data_dir / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert servers["goalanchor"]["env"]["GOALANCHOR_HOST"] == "minimax"
+
+
 def test_install_is_idempotent(tmp_path: Path) -> None:
     first = _install(tmp_path)
     second = _install(tmp_path)

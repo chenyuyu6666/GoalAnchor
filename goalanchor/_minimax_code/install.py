@@ -44,10 +44,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .._grants import HOST_ENV
 from .._hosts.mcp_json import load_json, merge_servers, write_json
 from . import paths as minimax_paths
 from .hook import GATE_HOOK_NAME, GATE_MATCHER
-from .paths import DEFAULT_AGENT_NAME, PLUGIN_ID
+from .paths import DEFAULT_AGENT_NAME, GRANT_HOST, PLUGIN_ID
 from .plugin import (
     DARK_ICON_FILE,
     HOOK_LAUNCHER_FILE,
@@ -142,7 +143,9 @@ def python_path_env(root: Path | None = None) -> dict[str, str]:
         return {}
     existing = os.environ.get("PYTHONPATH", "")
     value = str(base) if not existing else str(base) + os.pathsep + existing
-    return {"PYTHONPATH": value}
+    # The MCP server has to know which host it serves: without it, a grant it
+    # issues lands in the store of a host whose gate never reads it.
+    return {"PYTHONPATH": value, HOST_ENV: GRANT_HOST}
 
 
 def _hook_command(python: str, launcher: Path | None, enforcement: str) -> tuple[str, str]:

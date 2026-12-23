@@ -84,11 +84,41 @@ def host_store_path(host: str, *, project_root: str | Path | None = None) -> Pat
     return base / ".goalanchor" / GRANT_STORE_DIRS[key] / STORE_FILE
 
 
+#: The largest integer a JSON number survives as an exact value.
+_EXACT_INT_LIMIT = 2**53
+
+
+def canonical_input(value: Any) -> Any:
+    """Return *value* in the one shape both sides of the gate agree on.
+
+    The issuer hashes a Python object; the gate receives the host's tool
+    input as JSON text and parses it back.  A number with no fraction is an
+    integer on one side and a float on the other - JSON has one number type,
+    so ``30.0`` written by the issuer arrives at the gate as ``30`` - and the
+    two would hash to different signatures.  Folding a whole float into an
+    integer makes both sides agree, and a float too large to be an exact
+    integer keeps its float form because JSON writes it in exponent notation
+    on both sides anyway.
+    """
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if value.is_integer() and abs(value) < _EXACT_INT_LIMIT:
+            return int(value)
+        return value
+    if isinstance(value, Mapping):
+        return {key: canonical_input(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [canonical_input(item) for item in value]
+    return value
+
+
 def signature(tool: str, input_data: Mapping[str, Any]) -> str:
     """Return the exact-match signature of one tool operation."""
 
     payload = json.dumps(
-        {"tool": tool, "input": input_data},
+        {"tool": tool, "input": canonical_input(input_data)},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
