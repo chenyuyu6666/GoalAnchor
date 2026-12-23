@@ -53,3 +53,21 @@ def test_a_grant_issued_for_a_float_is_consumed_for_the_integer(tmp_path: Path) 
 
     assert peek(store, "session-1", "model-1", "bash", {"timeout": 30}) is not None
     assert consume(store, "session-1", "model-1", "bash", {"timeout": 30}) is not None
+
+
+def test_the_tool_name_is_matched_case_insensitively() -> None:
+    """The issuer writes the name of the record, the gate the name of the host.
+
+    The two spell the same tool differently often enough - a record written
+    for another host says ``Bash`` where the host says ``bash`` - and a
+    grant that cannot be found is a grant that cannot be used.
+    """
+
+    assert signature("Bash", {"command": "ls"}) == signature("bash", {"command": "ls"})
+
+
+def test_a_grant_issued_for_a_mixed_case_tool_is_consumed(tmp_path: Path) -> None:
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "session-1", "model-1", [{"tool": "Bash", "input": {"command": "ls"}}])
+
+    assert consume(store, "session-1", "model-1", "bash", {"command": "ls"}) is not None

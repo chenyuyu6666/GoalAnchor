@@ -115,10 +115,17 @@ def canonical_input(value: Any) -> Any:
 
 
 def signature(tool: str, input_data: Mapping[str, Any]) -> str:
-    """Return the exact-match signature of one tool operation."""
+    """Return the exact-match signature of one tool operation.
+
+    The tool name is matched case insensitively.  The issuer stores the name
+    the preflight record wrote and the gate looks it up under the name the
+    host reports, and the two spell the same tool differently often enough
+    ("Bash" against "bash") - and a grant that cannot be found is a grant
+    that cannot be used, so the operation would be denied for good.
+    """
 
     payload = json.dumps(
-        {"tool": tool, "input": canonical_input(input_data)},
+        {"tool": tool.strip().lower(), "input": canonical_input(input_data)},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

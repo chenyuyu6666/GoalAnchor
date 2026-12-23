@@ -725,24 +725,6 @@ def test_the_mcp_entry_names_the_host(tmp_path: Path) -> None:
     document = tomllib.loads(config.read_text(encoding="utf-8"))
     entry = document["mcp_servers"]["goalanchor"]
     assert entry["env"]["GOALANCHOR_HOST"] == "stepcode"
-    """
-
-    home = tmp_path / "home"
-
-<<<<<<< HEAD
-    install(scope="user", home=home, skill_source=SOURCE)
-
-    config = (home / ".stepcode" / "config.toml").read_text(encoding="utf-8")
-    assert 'GOALANCHOR_HOST = "stepcode"' in config
-=======
-    install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
-
-    config = paths.config_root(home) / "config.toml"
-    document = tomllib.loads(config.read_text(encoding="utf-8"))
-    entry = document["mcp_servers"]["goalanchor"]
-    assert entry["env"]["GOALANCHOR_HOST"] == "stepcode"
->>>>>>> a51d332 (fix(stepcode): 修掉 StepCode 门控的五处缺陷)
-
 
 def test_install_writes_the_native_assets_and_is_idempotent(tmp_path: Path) -> None:
     home = tmp_path / "home"
