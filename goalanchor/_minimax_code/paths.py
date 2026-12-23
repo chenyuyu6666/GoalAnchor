@@ -183,3 +183,16 @@ def audit_path(project_root: str | Path | None = None) -> Path:
     """Return the audit log this host's gate appends to."""
 
     return goalanchor_dir(project_root) / "audit.jsonl"
+
+
+def claims_path(project_root: str | Path | None = None) -> Path:
+    """Return the file that records which tool call consumed which grant.
+
+    The host runs the handlers of the user-scope and the project-scope hook
+    file for one event together, so the same tool call reaches the gate
+    twice.  The first handler consumes the one-time grant, and the second
+    one finds none left; the claim tells the second handler that the call
+    has already been authorised.
+    """
+
+    return goalanchor_dir(project_root) / "claims.jsonl"

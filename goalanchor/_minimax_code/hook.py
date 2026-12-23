@@ -36,7 +36,16 @@ hook writes nothing but the one JSON object to stdout.
 An unexpected error inside the hook has to fail closed: the runtime reads exit
 code 2 as a deny, while every other non-zero exit code is only reported as a
 hook error and the tool call proceeds
-(``@mavis/plugin-hooks/dist/runner.js``, ``runHandler``).
+(``@mavis/plugin-hooks/dist/runner.js``, ``runHandler``).  The launcher that
+starts the gate has to fail closed for the same reason: a launcher that
+cannot import GoalAnchor denies the call instead of crashing, because a
+crash is a fail-open.
+
+The gate registers *without* a matcher.  The host matches a matcher as a
+list of exact alternatives and never as a regular expression, so a pattern
+would silently let every ``mcp__<server>__<tool>`` call bypass the gate;
+without a matcher the host runs the handler for every tool call and
+:func:`classify` decides which of them need a grant.
 """
 
 from __future__ import annotations
@@ -44,6 +53,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -79,6 +89,18 @@ MCP_PREFIX = "mcp__"
 #: The MCP server GoalAnchor registers with the host.
 TRUSTED_MCP_SERVERS = frozenset({"goalanchor"})
 
+#: Prefix of the GoalAnchor MCP tools.  The host allocates a runtime name per
+#: source, so the *server* part of a tool name may carry a suffix; the tool
+#: part is the part GoalAnchor owns.
+GOALANCHOR_TOOL_PREFIX = "goalanchor_"
+
+#: The host disambiguates a server name when the same server is registered
+#: from more than one source: "goalanchor_2" is the same server as
+#: "goalanchor" (``~/.minimax/.builtin-skills/.../mcode-browser/SKILL.md``:
+#: "the prefix is allocated by the host's name registry and may carry a
+#: suffix such as ``_2``").
+_SERVER_SUFFIX = re.compile(r"_\d+$")
+
 #: MiniMax's generic MCP executor.  Every MCP tool call goes through it, so
 #: the call is a mutation unless it targets the GoalAnchor server itself.
 MCP_EXECUTOR_TOOLS = frozenset({"mcp_invoke"})
@@ -86,81 +108,216 @@ MCP_EXECUTOR_TOOLS = frozenset({"mcp_invoke"})
 #: MCP tool names that are read-only on their own.
 _READ_ONLY_MCP_NAMES = frozenset({"stats", "capabilities"})
 
-#: MCP tool names that only read.  The host does not report whether an MCP
-#: tool mutates, so the name is the only signal the gate has; anything that
-#: is not recognisably read-only is treated as a mutation.
-_READ_ONLY_MCP_PREFIXES = (
-    "get_",
-    "list_",
-    "search_",
-    "query_",
-    "read_",
-    "describe_",
-    "fetch_",
-    "find_",
-    "lookup_",
-    "show_",
-    "view_",
-    "grep_",
-    "check_",
-    "count_",
-    "info_",
-    "web_",
-    "stats",
-    "capabilities",
+#: Tokens that only read.  A name is read-only when it carries no mutating
+#: token and at least one of these.  The host does not report whether an MCP
+#: tool mutates, so the name is the only signal the gate has.
+_READ_ONLY_TOKENS = frozenset(
+    {
+        "browse",
+        "capabilities",
+        "check",
+        "compare",
+        "count",
+        "describe",
+        "diff",
+        "echo",
+        "fetch",
+        "find",
+        "get",
+        "grep",
+        "info",
+        "inspect",
+        "list",
+        "lookup",
+        "plot",
+        "query",
+        "read",
+        "search",
+        "show",
+        "stats",
+        "status",
+        "summarize",
+        "view",
+        "web",
+    }
 )
 
-#: Verbs that change something.  A prefixed name that contains one of them
-#: anywhere is a mutation: "search_replace" and "list_files_and_remove" read
-#: like a read, and both write.
+#: Verbs that change something.  A name that carries one of them in any of its
+#: tokens is a mutation: "search_replace" and "list_files_and_remove" read
+#: like a read, and both write.  "web_publish" and "web_deploy" read like a
+#: fetch, and both publish.
 _MUTATING_VERBS = frozenset(
     {
         "add",
         "apply",
+        "approve",
+        "archive",
+        "assign",
+        "attach",
+        "bind",
+        "broadcast",
+        "build",
+        "cancel",
+        "clear",
+        "clone",
         "commit",
+        "configure",
+        "connect",
         "create",
+        "deactivate",
+        "decrement",
         "delete",
+        "deploy",
         "destroy",
+        "detach",
+        "disable",
+        "discard",
+        "disconnect",
+        "distribute",
         "drop",
         "edit",
+        "enable",
+        "encrypt",
         "execute",
-        "install",
+        "export",
+        "grant",
+        "import",
+        "increment",
         "insert",
+        "install",
+        "invalidate",
+        "issue",
         "kill",
+        "link",
+        "lock",
+        "manage",
         "merge",
+        "migrate",
+        "modify",
+        "mount",
         "move",
         "mutate",
+        "overwrite",
         "patch",
         "post",
+        "prepare",
+        "print",
+        "provision",
+        "publish",
+        "purge",
         "push",
         "put",
+        "rebuild",
+        "reconfigure",
+        "redeploy",
+        "reindex",
+        "release",
+        "reload",
+        "relocate",
         "remove",
         "rename",
+        "reorder",
         "replace",
         "reset",
+        "resize",
+        "restore",
+        "restart",
+        "resume",
+        "retract",
+        "revert",
+        "revoke",
+        "rewrite",
         "rm",
+        "rollback",
+        "rotate",
         "run",
+        "save",
+        "scale",
+        "schedule",
+        "seal",
         "send",
         "set",
+        "share",
+        "shutdown",
+        "sign",
+        "submit",
+        "subscribe",
+        "swap",
         "sync",
+        "terminate",
+        "transfer",
         "truncate",
-        "update",
+        "unbind",
+        "undo",
+        "unfollow",
+        "uninstall",
+        "unlink",
+        "unmount",
+        "unpublish",
+        "unregister",
+        "unsubscribe",
+        "upgrade",
         "upload",
+        "withdraw",
         "write",
     }
 )
 
+#: Mutating verbs that also start a compound verb: "writefile", "created" and
+#: "uploaded" are mutations too.  Only verbs that cannot start an ordinary
+#: noun belong here, so "address" and "settings" stay read-only.
+_MUTATING_VERB_PREFIXES = (
+    "create",
+    "delete",
+    "deploy",
+    "destroy",
+    "insert",
+    "install",
+    "mutate",
+    "overwrite",
+    "publish",
+    "remove",
+    "rename",
+    "replace",
+    "revoke",
+    "submit",
+    "transfer",
+    "truncate",
+    "uninstall",
+    "update",
+    "upload",
+    "write",
+)
+
+
+def _is_mutating_token(token: str) -> bool:
+    """Return whether a token of an MCP tool name names a mutation."""
+
+    if token in _MUTATING_VERBS:
+        return True
+    return any(token.startswith(prefix) for prefix in _MUTATING_VERB_PREFIXES)
+
 
 def _is_read_only_mcp_tool(name: str) -> bool:
-    """Return whether an MCP tool name reads only."""
+    """Return whether an MCP tool name reads only.
+
+    The host does not report whether an MCP tool mutates, so the name is the
+    only signal the gate has.  A name that carries a mutating verb in any of
+    its tokens is a mutation - "search_replace" and "list_files_and_remove"
+    read like a read, and both write.  A name that carries a read-only verb
+    and no mutating verb only reads.  Every other name is a mutation: a name
+    the gate cannot read is not a name it may trust.
+    """
 
     if name in _READ_ONLY_MCP_NAMES:
         return True
-    for prefix in _READ_ONLY_MCP_PREFIXES:
-        if name.startswith(prefix):
-            remainder = name[len(prefix) :].lstrip("_")
-            return not any(token in _MUTATING_VERBS for token in remainder.split("_"))
-    return False
+    tokens = [token for token in name.lower().split("_") if token]
+    if not tokens:
+        return False
+    if any(_is_mutating_token(token) for token in tokens):
+        return False
+    return any(token in _READ_ONLY_TOKENS for token in tokens)
+
 
 #: The fields of an MCP executor call that carry the server name.
 _SERVER_KEYS = ("server", "serverName", "server_name")
@@ -168,10 +325,19 @@ _SERVER_KEYS = ("server", "serverName", "server_name")
 #: The fields of an MCP executor call that carry the tool name.
 _TOOL_KEYS = ("name", "tool", "toolName", "tool_name")
 
-#: The matcher of the user hook group.  Only these tools reach the gate.
-#: The MCP entries belong to it: an MCP tool call can change the workspace,
-#: and the host does not report which tool it is.
-GATE_MATCHER = "|".join([*sorted(MUTATING_TOOLS), *sorted(MCP_EXECUTOR_TOOLS), r"mcp__.+"])
+#: The matcher the gate registers with.
+#:
+#: The host matches a matcher as a list of exact alternatives - "separate
+#: exact alternatives with ``|``" (``~/.minimax/.builtin-skills/
+#: minimax-code-product/references/hooks.md``) - and never as a regular
+#: expression.  A pattern like ``mcp__.+`` therefore never matches, and every
+#: ``mcp__<server>__<tool>`` call would silently bypass the gate.
+#:
+#: The gate registers *without* a matcher: the host then runs it for every
+#: tool call, and :func:`classify` decides which of them need a grant.  The
+#: cost is one gate process per tool call, which the host's own timeouts
+#: cover.
+GATE_MATCHER: str | None = None
 
 #: Name of the hook handler; used to replace our own entry idempotently.
 GATE_HOOK_NAME = "goalanchor-gate"
@@ -196,6 +362,64 @@ _INTERNAL_ERROR_REASON = (
     "GoalAnchor gate failed closed: the grant store could not be read, so no "
     "mutating tool call is allowed without a one-time grant."
 )
+_REPEAT_REASON = (
+    "GoalAnchor gate: this tool call was already authorised by the other "
+    "handler of the same event"
+)
+_CONFIG_ERROR_REASON = (
+    "GoalAnchor gate configuration error: the enforcement mode is not one of "
+    "audit, enforce or off, so no mutating tool call is allowed."
+)
+
+#: How long a consumed grant stays recorded as the claim of one tool call.
+_CLAIM_TTL = 3600.0
+
+
+class EnforcementModeError(ValueError):
+    """Raised when the enforcement mode is not one of the known modes."""
+
+
+def _normalise_enforcement(enforcement: str) -> str:
+    """Return the enforcement mode, or raise for an unknown one.
+
+    An unknown mode must not fall through to the enforce branch: a
+    mistyped mode would turn the gate into a blanket deny that reports a
+    missing grant instead of the configuration error that actually happened.
+    """
+
+    mode = (enforcement or "").strip().lower()
+    if mode not in ENFORCEMENT_MODES:
+        raise EnforcementModeError(
+            f"unknown enforcement mode {enforcement!r}; expected one of "
+            f"{', '.join(ENFORCEMENT_MODES)}"
+        )
+    return mode
+
+
+def _server_is_goalanchor(server: str) -> bool:
+    """Return whether a server name is GoalAnchor's own MCP server.
+
+    The host allocates a runtime name per source, so the same server can be
+    registered under a disambiguated name ("goalanchor_2").  That is the same
+    server, not a different one, so the suffix is normalised away before the
+    name is compared.  Without this the grant issuer would be classified as a
+    mutation, and in enforce mode no grant could ever be issued.
+    """
+
+    return _SERVER_SUFFIX.sub("", server.strip().lower()) in TRUSTED_MCP_SERVERS
+
+
+def _tool_is_goalanchor(tool: str) -> bool:
+    """Return whether an MCP tool name belongs to GoalAnchor's own server."""
+
+    return tool.strip().lower().startswith(GOALANCHOR_TOOL_PREFIX)
+
+
+def _names_goalanchor(value: str) -> bool:
+    """Return whether a name names GoalAnchor's own server or tool."""
+
+    name = value.strip().lower()
+    return name in TRUSTED_MCP_SERVERS or name.startswith(GOALANCHOR_TOOL_PREFIX)
 
 
 def classify(tool_name: str | None) -> str:
@@ -210,7 +434,7 @@ def classify(tool_name: str | None) -> str:
         return "mutating"
     if name.startswith(MCP_PREFIX):
         server, _, tool = name[len(MCP_PREFIX) :].partition("__")
-        if server in TRUSTED_MCP_SERVERS:
+        if _server_is_goalanchor(server) or _tool_is_goalanchor(tool):
             return "read-only"
         if _is_read_only_mcp_tool(tool):
             return "read-only"
@@ -230,40 +454,44 @@ def requires_grant(tool_name: str | None) -> bool:
     return classify(tool_name) == "mutating"
 
 
-def _scan_server(value: Any, depth: int = 0) -> bool:
-    """Return whether a mapping names the GoalAnchor MCP server."""
+def _payload_server(payload: Mapping[str, Any]) -> str | None:
+    """Return the server name an MCP executor payload names, if any.
 
-    if depth > 2 or not isinstance(value, Mapping):
-        return False
+    Only the top level of the payload is inspected.  The payload of the
+    generic executor is ``{"tool_name": ..., "arguments": {...}}``, and the
+    arguments belong to the called tool: a server name in there is an
+    argument of that tool, not the server the executor reaches.
+    """
+
     for key in _SERVER_KEYS:
-        item = value.get(key)
-        if isinstance(item, str) and item.strip().lower() == "goalanchor":
-            return True
-    for item in value.values():
-        if isinstance(item, Mapping) and _scan_server(item, depth + 1):
-            return True
-    return False
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def is_exempt(tool_name: str | None, tool_input: Mapping[str, Any] | None = None) -> bool:
     """Return whether the call targets the GoalAnchor MCP server itself.
 
     Only the fields that carry the server or the tool name are inspected, and
-    the server name has to match exactly.  A free-text argument that happens
-    to mention GoalAnchor must not unlock the gate.
+    the server name has to name GoalAnchor's own server.  A free-text
+    argument that happens to mention GoalAnchor must not unlock the gate:
+    the arguments of the called tool are not the server the executor
+    reaches.
     """
 
     name = (tool_name or "").strip().lower()
     if name.startswith(MCP_PREFIX):
-        server, _, _tool = name[len(MCP_PREFIX) :].partition("__")
-        return server in TRUSTED_MCP_SERVERS
+        server, _, tool = name[len(MCP_PREFIX) :].partition("__")
+        return _server_is_goalanchor(server) or _tool_is_goalanchor(tool)
     if name in MCP_EXECUTOR_TOOLS:
         payload = tool_input or {}
         for key in _TOOL_KEYS:
             value = payload.get(key)
-            if isinstance(value, str) and value.strip().lower().startswith("goalanchor"):
+            if isinstance(value, str) and _names_goalanchor(value):
                 return True
-        return _scan_server(payload)
+        named = _payload_server(payload)
+        return named is not None and _server_is_goalanchor(named)
     return False
 
 
@@ -401,12 +629,98 @@ def peek_grant(
     return None
 
 
+def _claim_key(
+    event: Mapping[str, Any], tool: str, tool_input: Mapping[str, Any]
+) -> str | None:
+    """Return the identity of one tool call, if the host reported one.
+
+    The host runs the handlers of the user-scope and the project-scope hook
+    file for one event together, so the same tool call reaches the gate
+    twice.  The identity of the call lets the second handler recognise that
+    the first one already consumed a grant for it.  The operation signature
+    belongs to the key: a different operation is a different call, even when
+    the host reuses an identifier for it.
+    """
+
+    tool_use_id = _text(event.get("tool_use_id"))
+    if not tool_use_id:
+        return None
+    session_id = _text(event.get("session_id"))
+    return "\x00".join((session_id, tool_use_id, _grants.signature(tool, tool_input)))
+
+
+def _read_claims(path: Path | None) -> list[dict[str, Any]]:
+    """Return the recorded claims of consumed grants."""
+
+    if path is None or not path.is_file():
+        return []
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    records: list[dict[str, Any]] = []
+    for line in raw.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def _claim_stamp(record: Mapping[str, Any]) -> float:
+    try:
+        return float(record.get("ts") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _claimed(path: Path | None, key: str | None) -> bool:
+    """Return whether this tool call already consumed a grant."""
+
+    if path is None or key is None:
+        return False
+    now = time.time()
+    for record in _read_claims(path):
+        if record.get("key") != key:
+            continue
+        if now - _claim_stamp(record) <= _CLAIM_TTL:
+            return True
+    return False
+
+
+def _write_claim(path: Path | None, key: str | None) -> None:
+    """Record that one tool call consumed a grant; never raise."""
+
+    if path is None or key is None:
+        return
+    now = time.time()
+    records = [
+        record
+        for record in _read_claims(path)
+        if now - _claim_stamp(record) <= _CLAIM_TTL
+    ]
+    records.append({"key": key, "ts": now})
+    payload = "".join(
+        json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n" for record in records
+    )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temporary.write_text(payload, encoding="utf-8", newline="\n")
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
 def decide(
     event: Mapping[str, Any],
     *,
     enforcement: str = "audit",
     store_paths: Sequence[Path] = (),
     audit_path: Path | None = None,
+    claims_path: Path | None = None,
 ) -> tuple[str, str | None]:
     """Return ``(decision, reason)`` for one PreToolUse event.
 
@@ -415,6 +729,7 @@ def decide(
     grant up denies it as well: the gate fails closed.
     """
 
+    mode = _normalise_enforcement(enforcement)
     tool = _text(event.get("tool_name"))
     if not tool:
         return "allow", None
@@ -423,10 +738,10 @@ def decide(
         return "allow", None
     if not requires_grant(tool):
         return "allow", None
-    if enforcement == "off":
+    if mode == "off":
         _audit(audit_path, event, tool=tool, decision="allow", reason=_OFF_REASON)
         return "allow", None
-    if enforcement == "audit":
+    if mode == "audit":
         covered = peek_grant(
             store_paths,
             session_id=_text(event.get("session_id")),
@@ -446,6 +761,14 @@ def decide(
     # ``None`` means the host did not report a model: the gate must not
     # reject a grant because of a binding it cannot see.
     model = _text(event.get("model")) or None
+    # The host runs the handlers of the user-scope and the project-scope hook
+    # file for one event together.  The second handler finds no grant left,
+    # so the first one records the call it authorised and the second one
+    # recognises it.
+    claim = _claim_key(event, tool, tool_input)
+    if _claimed(claims_path, claim):
+        _audit(audit_path, event, tool=tool, decision="allow", reason=_REPEAT_REASON)
+        return "allow", None
     try:
         grant = consume_grant(
             store_paths,
@@ -464,6 +787,7 @@ def decide(
         )
         return "deny", _INTERNAL_ERROR_REASON
     if grant is not None:
+        _write_claim(claims_path, claim)
         _audit(audit_path, event, tool=tool, decision="allow", reason=_GRANT_REASON)
         return "allow", None
     reason = deny_reason(tool)
@@ -498,6 +822,7 @@ def _decide_event(event: Mapping[str, Any], enforcement: str) -> tuple[str, str 
         enforcement=enforcement,
         store_paths=paths.candidate_grant_stores(root),
         audit_path=paths.audit_path(root),
+        claims_path=paths.claims_path(root),
     )
 
 
@@ -526,6 +851,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         decision, reason = _decide_event(event, args.enforcement)
+    except EnforcementModeError as exc:
+        # A mistyped enforcement mode is a configuration error, not a
+        # missing grant.  It still has to fail closed.
+        text = f"{_CONFIG_ERROR_REASON} ({exc})"
+        _emit(render_deny(text))
+        sys.stderr.write(text + "\n")
+        sys.stderr.flush()
+        return 2
     except Exception:
         # The runtime reads exit code 2 as a deny; any other non-zero exit code
         # is reported as a hook error and the tool call proceeds.  An

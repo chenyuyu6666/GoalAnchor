@@ -20,6 +20,19 @@ absolute one.
 The package is built in a staging directory and swapped into place, every
 JSON file is written atomically with a ``.bak`` of the previous content, and
 nothing is ever written through a symbolic link.
+
+Two properties of the host shape the installer:
+
+* the host matches a hook matcher as a list of exact alternatives and never
+  as a regular expression, so the gate registers without a matcher and lets
+  the gate itself decide which tool calls need a grant;
+* the host reads every exit code other than 0 or 2 as a failure and lets the
+  tool call through, so the launcher denies the call itself when it cannot
+  start the gate.
+
+The user scope never runs on the virtual environment of the checkout it was
+installed from: that checkout can be moved or deleted, and a gate that cannot
+start lets every mutating tool call through.
 """
 
 from __future__ import annotations
@@ -67,6 +80,46 @@ def source_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def import_root() -> Path | None:
+    """Return the directory GoalAnchor can be imported from, if there is one.
+
+    The checkout the installer runs from is preferred, because it is the code
+    that is being installed.  A moved or deleted checkout falls back to the
+    installed distribution, so the launcher and the MCP server keep working
+    instead of pointing at a path that no longer exists.
+    """
+
+    root = source_root()
+    if (root / "goalanchor" / "__init__.py").is_file():
+        return root
+    try:
+        from importlib.metadata import distribution
+
+        located = Path(str(distribution("goalanchor").locate_file("goalanchor")))
+    except Exception:
+        return None
+    parent = located.parent
+    if (parent / "goalanchor" / "__init__.py").is_file():
+        return parent
+    return None
+
+
+def distribution_installed() -> bool:
+    """Return whether GoalAnchor is installed as a distribution.
+
+    A checkout is not a distribution: the gate survives a moved or deleted
+    checkout only when GoalAnchor is installed as a package.
+    """
+
+    try:
+        from importlib.metadata import distribution
+
+        distribution("goalanchor")
+    except Exception:
+        return False
+    return True
+
+
 def python_executable(project_root: str | Path | None = None) -> str:
     """Return the interpreter that runs the GoalAnchor MCP server and gate."""
 
@@ -84,9 +137,11 @@ def python_executable(project_root: str | Path | None = None) -> str:
 def python_path_env(root: Path | None = None) -> dict[str, str]:
     """Return the environment the MCP server needs to import GoalAnchor."""
 
-    base = str(root or source_root())
+    base = root or import_root()
+    if base is None:
+        return {}
     existing = os.environ.get("PYTHONPATH", "")
-    value = base if not existing else base + os.pathsep + existing
+    value = str(base) if not existing else str(base) + os.pathsep + existing
     return {"PYTHONPATH": value}
 
 
@@ -124,7 +179,37 @@ def _scope_paths(
     )
 
 
+def _other_scope_hooks_file(
+    scope: str,
+    *,
+    root: Path | None,
+    home: str | Path | None,
+    profile: str | None,
+    data_dir: str | Path | None,
+) -> Path | None:
+    """Return the hook file of the scope that is not the one being installed.
+
+    The host runs the handlers of both scope files for one event, so the
+    installer has to know whether the other scope already registers the
+    gate.
+    """
+
+    if scope == "user":
+        return minimax_paths.project_hooks_path(root) if root is not None else None
+    user_base = minimax_paths.data_dir(home, profile=profile, override=data_dir)
+    return minimax_paths.user_hooks_path(user_base)
+
+
 def _gate_group(*, command: str, command_windows: str) -> dict[str, Any]:
+    """Return the hook group that registers the gate.
+
+    The group carries no matcher.  The host matches a matcher as a list of
+    exact alternatives and never as a regular expression, so a pattern like
+    ``mcp__.+`` would never match and every ``mcp__<server>__<tool>`` call
+    would bypass the gate.  Without a matcher the host runs the handler for
+    every tool call, and the gate itself decides which of them need a grant.
+    """
+
     handler: dict[str, Any] = {
         "type": "command",
         "name": GATE_HOOK_NAME,
@@ -133,7 +218,7 @@ def _gate_group(*, command: str, command_windows: str) -> dict[str, Any]:
     }
     if command_windows:
         handler["commandWindows"] = command_windows
-    return {"matcher": GATE_MATCHER, "hooks": [handler]}
+    return {"hooks": [handler]}
 
 
 def _is_goalanchor_group(entry: Any) -> bool:
@@ -143,6 +228,19 @@ def _is_goalanchor_group(entry: Any) -> bool:
     if not isinstance(handlers, list):
         return False
     return any(isinstance(item, Mapping) and item.get("name") == GATE_HOOK_NAME for item in handlers)
+
+
+def gate_registered(hooks_file: Path) -> bool:
+    """Return whether the hook file already registers the GoalAnchor gate."""
+
+    if not hooks_file.is_file():
+        return False
+    document = load_json(hooks_file)
+    hooks = document.get("hooks") if isinstance(document, Mapping) else None
+    groups = hooks.get("PreToolUse") if isinstance(hooks, Mapping) else None
+    if not isinstance(groups, list):
+        return False
+    return any(_is_goalanchor_group(entry) for entry in groups)
 
 
 def merge_user_hooks(current: Mapping[str, Any], group: Mapping[str, Any]) -> dict[str, Any]:
@@ -210,7 +308,7 @@ def _build_package(
     python: str,
     env: Mapping[str, str],
     skill_dir: Path,
-    source_root_path: Path,
+    source_root_path: Path | None,
 ) -> None:
     """Write the whole MiniMax Plugin V1 package into *staging*."""
 
@@ -225,7 +323,7 @@ def _build_package(
     launcher = staging / HOOK_LAUNCHER_FILE
     launcher.parent.mkdir(parents=True, exist_ok=True)
     launcher.write_text(
-        render_hook_launcher(source_root=str(source_root_path), version=version),
+        render_hook_launcher(source_root=source_root_path, version=version),
         encoding="utf-8",
         newline="\n",
     )
@@ -286,10 +384,41 @@ def install(
     user_launcher = base / "goalanchor" / "hook.py"
     hooks_file, mcp_file, skill_target = _scope_paths(scope, base, root, agent)
 
-    interpreter = python or python_executable(root)
+    # The host runs the handlers of the user-scope and the project-scope hook
+    # file for one event together, so a gate registered in both files would
+    # consume the one-time grant in one handler and deny the operation in the
+    # other one.
+    other_hooks_file = _other_scope_hooks_file(
+        scope, root=root, home=home, profile=profile, data_dir=data_dir
+    )
+    duplicate_message = ""
+    if with_hooks and other_hooks_file is not None and gate_registered(other_hooks_file):
+        duplicate_message = (
+            f"the GoalAnchor gate is already registered in {other_hooks_file}; "
+            "the host runs the handlers of the user-scope and the project-scope "
+            "hook file for one event together, so a second gate would consume "
+            "the one-time grant and deny the operation the first one approved. "
+            "Uninstall that scope first."
+        )
+        if not dry_run:
+            raise ValueError(duplicate_message)
+
+    if python:
+        interpreter = python
+    elif scope == "project":
+        interpreter = python_executable(root)
+    else:
+        # A user scope installation must not run on the virtual environment of
+        # the checkout it was installed from: that checkout can be moved or
+        # deleted, and a launcher that cannot start makes the host let every
+        # mutating tool call through.
+        interpreter = sys.executable
     env = python_path_env()
     skill_dir = _skill_source(skill_source)
     version = _version()
+    # The launcher resolves the package from this root; when there is none,
+    # the launcher falls back to the installed distribution.
+    launcher_source_root = import_root()
     command, command_windows = _hook_command(
         interpreter, user_launcher if with_hooks else None, enforcement
     )
@@ -310,6 +439,7 @@ def install(
         "grants_path": str(minimax_paths.grants_path(root)),
         "grant_stores_read": [str(path) for path in minimax_paths.candidate_grant_stores(root)],
         "audit_path": str(minimax_paths.audit_path(root)),
+        "claims_path": str(minimax_paths.claims_path(root)),
         "python": interpreter,
         "mcp_command": mcp_command,
         "enforcement": enforcement,
@@ -324,6 +454,15 @@ def install(
             "plugin package cannot start; install with --no-plugin --user-mcp to register "
             "the server in the host MCP file instead, which accepts an absolute interpreter"
         )
+    if with_hooks and not distribution_installed():
+        plan["warnings"].append(
+            f"GoalAnchor is not installed as a distribution, so the gate can only be "
+            f"imported from the checkout at {source_root()}; install GoalAnchor as a "
+            "package (pip install goalanchor) so the gate survives a moved or deleted "
+            "checkout"
+        )
+    if duplicate_message:
+        plan["warnings"].append(duplicate_message)
     if with_plugin:
         plan["written"].append(str(plugin_target))
     if with_hooks:
@@ -346,7 +485,7 @@ def install(
                 python=interpreter,
                 env=env,
                 skill_dir=skill_dir,
-                source_root_path=source_root(),
+                source_root_path=import_root(),
             )
             _swap_package(staging, plugin_target)
         finally:
@@ -359,7 +498,7 @@ def install(
         _assert_writable(hooks_file)
         user_launcher.parent.mkdir(parents=True, exist_ok=True)
         user_launcher.write_text(
-            render_hook_launcher(source_root=str(source_root()), version=version),
+            render_hook_launcher(source_root=launcher_source_root, version=version),
             encoding="utf-8",
             newline="\n",
         )
@@ -449,6 +588,15 @@ def verify(
     hooks = document.get("hooks")
     groups = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else []
     gate = next((entry for entry in groups if _is_goalanchor_group(entry)), None)
+    installed_matcher = gate.get("matcher") if isinstance(gate, dict) else None
+    other_hooks_file = _other_scope_hooks_file(
+        scope, root=root, home=home, profile=profile, data_dir=data_dir
+    )
+    duplicate_file = (
+        str(other_hooks_file)
+        if other_hooks_file is not None and gate_registered(other_hooks_file)
+        else None
+    )
     mcp = load_json(mcp_file) if mcp_file.is_file() else {}
     servers = mcp.get("mcpServers")
     servers = servers if isinstance(servers, dict) else {}
@@ -470,7 +618,16 @@ def verify(
         "hooks_file_present": hooks_file.is_file(),
         "hooks_enabled": document.get("enabled") is True,
         "gate_registered": gate is not None,
-        "gate_matcher": gate.get("matcher") if isinstance(gate, dict) else None,
+        "gate_matcher": installed_matcher,
+        # An installation that predates the current gate keeps its old
+        # matcher, and the host would then route no MCP tool call to the
+        # gate at all.  The drift has to be visible, so that an upgrade
+        # prompts a re-install.
+        "gate_matcher_stale": installed_matcher != GATE_MATCHER,
+        # The host runs the handlers of both scope files for one event, so a
+        # gate registered in both files denies every granted operation.
+        "gate_duplicate": duplicate_file is not None,
+        "gate_duplicate_file": duplicate_file,
         "enforcement": _installed_enforcement(gate),
         "skill_dir": str(skill),
         "skill_installed": (skill / SKILL_FILE).is_file(),
@@ -480,6 +637,7 @@ def verify(
         "grants_path": str(minimax_paths.grants_path(root)),
         "grant_stores_read": [str(path) for path in minimax_paths.candidate_grant_stores(root)],
         "audit_path": str(minimax_paths.audit_path(root)),
+        "claims_path": str(minimax_paths.claims_path(root)),
     }
     if manifest.is_file():
         report["manifest"] = load_json(manifest)
@@ -489,6 +647,8 @@ def verify(
         and report["plugin_skill_present"]
         and report["gate_registered"]
         and report["skill_installed"]
+        and not report["gate_matcher_stale"]
+        and not report["gate_duplicate"]
     )
     return report
 
@@ -572,12 +732,24 @@ def uninstall(
                 write_json(mcp_file, updated, backup=True)
             removed.append(str(mcp_file))
 
+    other_hooks_file = _other_scope_hooks_file(
+        scope, root=root, home=home, profile=profile, data_dir=data_dir
+    )
+    duplicate_file = (
+        str(other_hooks_file)
+        if other_hooks_file is not None and gate_registered(other_hooks_file)
+        else None
+    )
+
     return {
         "host": "minimax-code",
         "scope": scope,
         "dry_run": dry_run,
         "removed": removed,
         "kept": kept,
+        # The other scope still registers the gate: the host would then run
+        # two handlers for one event.
+        "gate_duplicate_file": duplicate_file,
     }
 
 
