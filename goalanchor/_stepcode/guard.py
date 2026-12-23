@@ -80,7 +80,9 @@ _EXTENSION_TEMPLATE = """\
 // The grant store is resolved at runtime from the working directory of the
 // host, so one user scope installation serves every project.
 
+import {{ appendFileSync, mkdirSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
+import {{ dirname, join }} from "node:path";
 
 const PYTHON = {python};
 const STORE = {store};
@@ -106,15 +108,67 @@ function modelId(ctx) {{
   }}
 }}
 
+// The operation input travels over stdin and never on the command line: a
+// command line holds 32767 characters on Windows and one legal operation
+// may be up to 32 KiB, so the payload would not fit on it.
+function runGate(arguments_, payload) {{
+  return spawnSync(PYTHON, arguments_, {{
+    encoding: "utf-8",
+    timeout: 15000,
+    windowsHide: true,
+    input: payload,
+  }});
+}}
+
+// A check that could not run is recorded next to the grant store.  The
+// store is resolved at runtime, so this only reaches the audit trail when
+// the installation pinned it; otherwise the failure is reported on stderr,
+// where the host logs it.
+function recordFailure(tool, session, model, reason) {{
+  process.stderr.write(`GoalAnchor: ${{reason}}\\n`);
+  if (!STORE) {{
+    return;
+  }}
+  try {{
+    const directory = dirname(STORE);
+    mkdirSync(directory, {{ recursive: true }});
+    const record = {{
+      ts: Date.now() / 1000,
+      host: "stepcode",
+      session_id: session,
+      model: model || null,
+      tool: tool,
+      decision: "allow",
+      reason: reason,
+      enforcement: ENFORCEMENT,
+    }};
+    appendFileSync(join(directory, "audit.jsonl"), JSON.stringify(record) + "\\n", "utf-8");
+  }} catch {{
+    // The audit trail is a report, never a reason to block a tool call.
+  }}
+}}
+
 export default (pi) => {{
   pi.on("tool_call", (event, ctx) => {{
-    const name = String(event?.toolName ?? "").toLowerCase();
-    if (READ_ONLY.has(name)) {{
+    // The host names the tool it is about to run.  The classification is
+    // case insensitive, but the grant is looked up under the name the host
+    // reports: the grant issuer stores the name the preflight record
+    // wrote, and the two may spell the same tool differently.
+    const name = String(event?.toolName ?? "");
+    const kind = name.toLowerCase();
+    if (READ_ONLY.has(kind)) {{
       return undefined;
     }}
-    if (EXEMPT.some((prefix) => name.startsWith(prefix))) {{
+    if (EXEMPT.some((prefix) => kind.startsWith(prefix))) {{
       return undefined;
     }}
+    // The gate is disabled: it never blocks, and it does not even start
+    // the helper - a helper that cannot start is not a denial.
+    if (ENFORCEMENT === "off") {{
+      return undefined;
+    }}
+    const session = sessionId(ctx);
+    const model = modelId(ctx);
     const payload = JSON.stringify(event?.input ?? {{}});
     const arguments_ = [
       "-m",
@@ -123,24 +177,37 @@ export default (pi) => {{
       "--enforcement",
       ENFORCEMENT,
       "--session",
-      sessionId(ctx),
+      session,
       "--model",
-      modelId(ctx),
+      model,
       "--tool",
       name,
-      "--input-json",
-      payload,
+      "--input-stdin",
     ];
     if (STORE) {{
       arguments_.push("--store", STORE);
     }}
-    const result = spawnSync(PYTHON, arguments_, {{
-      encoding: "utf-8",
-      timeout: 15000,
-      windowsHide: true,
-    }});
+    const result = runGate(arguments_, payload);
     if (result.status === 0) {{
       return undefined;
+    }}
+    if (result.error) {{
+      // The helper never ran, so the gate did not decide anything.
+      const detail = String(result.error.code ?? result.error.message ?? result.error);
+      if (ENFORCEMENT === "audit") {{
+        // Audit mode observes; it never blocks.
+        recordFailure(
+          name,
+          session,
+          model,
+          `GoalAnchor audit mode: the grant check could not run (${{detail}}); the tool call was allowed`,
+        );
+        return undefined;
+      }}
+      return {{
+        block: true,
+        reason: `GoalAnchor: the grant check could not run (${{detail}}), so the tool call is blocked`,
+      }};
     }}
     const reason =
       String(result.stdout ?? "").trim() ||

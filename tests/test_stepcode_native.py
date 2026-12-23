@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -183,6 +184,213 @@ def test_guard_cli_fails_closed_when_the_store_cannot_be_read(tmp_path: Path) ->
     )
 
     assert code != guard_cli.EXIT_ALLOWED
+
+
+def test_a_grant_is_found_whatever_spelling_of_the_tool_the_record_used(
+    tmp_path: Path,
+) -> None:
+    """The record names the tool, the host names the tool it runs.
+
+    A record written for another host may spell the name differently -
+    ``Bash`` against ``bash``.  Both name the same operation, so the grant
+    has to be found: a grant that cannot be found is a grant that can never
+    be used, and the operation would be denied for good.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "session-1", "model-1", [{"tool": "Bash", "input": {"command": "ls"}}])
+
+    allowed = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert allowed == guard_cli.EXIT_ALLOWED
+
+
+def test_a_grant_is_found_although_the_host_spelled_a_number_differently(
+    tmp_path: Path,
+) -> None:
+    """One number has two spellings, and the host only keeps one of them.
+
+    The grant issuer hashes the input as Python parsed it from the record,
+    so a record that wrote ``30.0`` hashes differently from the ``30`` the
+    host reports.  The two name the same operation.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    issue(
+        store,
+        "session-1",
+        "model-1",
+        [{"tool": "bash", "input": {"command": "ls", "timeout": 30.0}}],
+    )
+
+    allowed = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls", "timeout": 30}),
+        ]
+    )
+    denied = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls", "timeout": 31}),
+        ]
+    )
+
+    assert allowed == guard_cli.EXIT_ALLOWED
+    assert denied == guard_cli.EXIT_DENIED
+
+
+def test_a_broken_store_does_not_hide_a_good_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate reads several stores because it cannot see which one the
+    MCP server wrote to.  One unreadable file must not end the search."""
+
+    from goalanchor import _grants
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    project = tmp_path / "project"
+    store_dir = project / ".goalanchor" / "stepcode"
+    store_dir.mkdir(parents=True)
+    (store_dir / "grants.sqlite3").write_text("this is not a sqlite file", encoding="utf-8")
+    store = _grants.host_store_path("stepcode", project_root=home)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    monkeypatch.chdir(project)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+
+
+def test_audit_mode_survives_a_broken_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit mode observes; it never blocks, not even on a broken store."""
+
+    from goalanchor import _grants
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    project = tmp_path / "project"
+    store_dir = project / ".goalanchor" / "stepcode"
+    store_dir.mkdir(parents=True)
+    (store_dir / "grants.sqlite3").write_text("this is not a sqlite file", encoding="utf-8")
+    store = _grants.host_store_path("stepcode", project_root=home)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    monkeypatch.chdir(project)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--enforcement",
+            "audit",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+
+
+def test_the_gate_reads_a_large_payload_over_stdin(tmp_path: Path) -> None:
+    """A command line holds 32767 characters on Windows.
+
+    One legal operation may be 32 KiB, so the payload cannot travel on the
+    command line: the helper has to read it from stdin.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    payload = {"command": "echo " + "a" * 40000}
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": payload}])
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "goalanchor._stepcode.guard_cli",
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-stdin",
+        ],
+        cwd=ROOT,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_the_extension_does_not_put_the_payload_on_the_command_line() -> None:
+    """A payload on the command line breaks on the operations preflight accepts."""
+
+    source = render_extension(python="C:/python.exe", enforcement="enforce")
+
+    assert "--input-stdin" in source
+    assert "--input-json" not in source
 
 
 def test_guard_cli_runs_as_a_module(tmp_path: Path) -> None:
@@ -410,7 +618,18 @@ def test_the_extension_behaviour_suite(tmp_path: Path) -> None:
     if node is None:
         pytest.skip("Node required for the StepCode extension tests")
     store = tmp_path / "grants.sqlite3"
-    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    issue(
+        store,
+        "session-1",
+        "model-1",
+        [
+            {"tool": "bash", "input": {"command": "ls"}},
+            # The record may name the tool the way another host spells it.
+            {"tool": "Bash", "input": {"command": "echo casing"}},
+            # The record may spell a number as a float.
+            {"tool": "bash", "input": {"command": "echo float", "timeout": 30.0}},
+        ],
+    )
     extension = tmp_path / "goalanchor-guard.mjs"
     extension.write_text(
         render_extension(python=sys.executable, store_path=str(store), enforcement="enforce"),
@@ -489,19 +708,40 @@ def test_plugin_manifest_declares_the_skill_directory() -> None:
     assert "mcpServers" not in manifest
 
 
-def test_the_mcp_entry_names_the_host_it_serves(tmp_path: Path) -> None:
-    """The MCP server writes its grants into one host's store.
+def test_the_mcp_entry_names_the_host(tmp_path: Path) -> None:
+    """The MCP server issues the grants, and it has to know the host.
 
-    Without the host in the environment it falls back to Antigravity, so a
-    grant issued from StepCode lands in a store that no StepCode gate reads.
+    Every host keeps its own grant store.  A server that does not know its
+    host issues the grants into another host's store, and the gate of this
+    host never reads them: every operation would be denied although it was
+    approved.
     """
 
     home = tmp_path / "home"
 
+    install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
+
+    config = paths.config_root(home) / "config.toml"
+    document = tomllib.loads(config.read_text(encoding="utf-8"))
+    entry = document["mcp_servers"]["goalanchor"]
+    assert entry["env"]["GOALANCHOR_HOST"] == "stepcode"
+    """
+
+    home = tmp_path / "home"
+
+<<<<<<< HEAD
     install(scope="user", home=home, skill_source=SOURCE)
 
     config = (home / ".stepcode" / "config.toml").read_text(encoding="utf-8")
     assert 'GOALANCHOR_HOST = "stepcode"' in config
+=======
+    install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
+
+    config = paths.config_root(home) / "config.toml"
+    document = tomllib.loads(config.read_text(encoding="utf-8"))
+    entry = document["mcp_servers"]["goalanchor"]
+    assert entry["env"]["GOALANCHOR_HOST"] == "stepcode"
+>>>>>>> a51d332 (fix(stepcode): 修掉 StepCode 门控的五处缺陷)
 
 
 def test_install_writes_the_native_assets_and_is_idempotent(tmp_path: Path) -> None:

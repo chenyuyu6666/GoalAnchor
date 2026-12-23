@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,12 @@ ENFORCEMENT_MODES = ("audit", "enforce", "off")
 
 #: The host this helper serves.
 HOST = "stepcode"
+
+#: The most spellings of one operation the gate tries before it denies it.
+MAX_CANDIDATES = 32
+
+#: The most spellings of one operation input the gate tries.
+MAX_INPUT_SPELLINGS = 16
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -55,8 +62,38 @@ def _parser() -> argparse.ArgumentParser:
     consume_parser.add_argument("--session", default="")
     consume_parser.add_argument("--model", default="")
     consume_parser.add_argument("--tool", required=True)
-    consume_parser.add_argument("--input-json", default="{}")
+    consume_parser.add_argument(
+        "--input-json",
+        default="{}",
+        help="the operation input as JSON; kept for callers that cannot pipe it",
+    )
+    consume_parser.add_argument(
+        "--input-stdin",
+        action="store_true",
+        help="read the operation input from stdin; a command line is too short for it",
+    )
     return parser
+
+
+def _read_payload(args: argparse.Namespace) -> dict[str, Any]:
+    """Return the operation input the host reported.
+
+    The input normally arrives over stdin: a command line is limited to
+    32767 characters on Windows and one legal operation may be up to 32 KiB,
+    so the payload would not fit on the command line.
+    """
+
+    if getattr(args, "input_stdin", False):
+        stream = getattr(sys.stdin, "buffer", None)
+        raw = stream.read() if stream is not None else b""
+        text = raw.decode("utf-8", "replace")
+    else:
+        text = args.input_json or "{}"
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def resolve_store(store: str | None = None) -> Path:
@@ -140,16 +177,137 @@ def _deny_reason(tool: str) -> str:
     )
 
 
+def _canonical(value: Any) -> str:
+    """Return the bytes the grant signature is computed over."""
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _tool_spellings(tool: str) -> list[str]:
+    """Return the spellings of *tool* a grant may have been issued for.
+
+    The grant issuer stores the tool name exactly as the preflight record
+    wrote it, while the host reports the name of the tool it is about to
+    run.  The two name the same tool but may spell it differently - a
+    record written for another host may say ``Bash`` where the host says
+    ``bash`` - and a grant that cannot be found is a grant that cannot be
+    used: the operation would be denied for good.
+    """
+
+    spellings = [tool]
+    trimmed = tool.strip()
+    for variant in (
+        trimmed,
+        trimmed.lower(),
+        trimmed.upper(),
+        trimmed.capitalize(),
+        trimmed.title(),
+    ):
+        if variant and variant not in spellings:
+            spellings.append(variant)
+    return spellings
+
+
+def _numeric_leaves(value: Any, path: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    """Return the paths of the numeric leaves of *value*."""
+
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, (int, float)):
+        return [path]
+    leaves: list[tuple[Any, ...]] = []
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            leaves.extend(_numeric_leaves(item, path + (index,)))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            leaves.extend(_numeric_leaves(item, path + (key,)))
+    return leaves
+
+
+def _at(value: Any, path: tuple[Any, ...]) -> Any:
+    """Return the leaf of *value* at *path*."""
+
+    for step in path:
+        value = value[step]
+    return value
+
+
+def _with_leaf(value: Any, path: tuple[Any, ...], replacement: Any) -> Any:
+    """Return a copy of *value* whose leaf at *path* is *replacement*."""
+
+    if not path:
+        return replacement
+    head, rest = path[0], path[1:]
+    if isinstance(value, list):
+        items = list(value)
+        items[head] = _with_leaf(items[head], rest, replacement)
+        return items
+    entries = dict(value)
+    entries[head] = _with_leaf(entries[head], rest, replacement)
+    return entries
+
+
+def _input_spellings(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the spellings of *payload* a grant may have been issued for.
+
+    The grant issuer hashes the operation input exactly as Python parsed it
+    from the preflight record.  The host hands the gate the input as
+    JavaScript serialised it, and in JavaScript ``30`` and ``30.0`` are the
+    same number: only one of the two spellings survives.  A grant issued
+    for the other spelling names the same operation but hashes
+    differently, so it could never be consumed.  Every spelling here is the
+    same operation with its numbers written the way Python writes them.
+    """
+
+    spellings: list[dict[str, Any]] = [dict(payload)]
+    leaves = [
+        path
+        for path in _numeric_leaves(payload)
+        if float(_at(payload, path)).is_integer()
+    ]
+    if not leaves:
+        return spellings
+    variants = []
+    for path in leaves:
+        value = _at(payload, path)
+        variants.append((path, int(value), float(value)))
+    # The numbers spelled as integers come first, then the numbers spelled
+    # as floats, then the mixed spellings.
+    masks = [0, (1 << len(variants)) - 1]
+    masks.extend(range(1, (1 << len(variants)) - 1))
+    for mask in masks:
+        if len(spellings) >= MAX_INPUT_SPELLINGS:
+            break
+        spelling: Any = payload
+        for index, (path, as_int, as_float) in enumerate(variants):
+            spelling = _with_leaf(spelling, path, as_float if mask & (1 << index) else as_int)
+        if all(_canonical(spelling) != _canonical(known) for known in spellings):
+            spellings.append(dict(spelling))
+    return spellings
+
+
+def _candidates(tool: str, payload: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Return the (tool, input) pairs a grant may have been issued for.
+
+    The exact pair the host reported comes first, so the common case costs
+    one lookup in the grant store.
+    """
+
+    tools = _tool_spellings(tool)
+    inputs = _input_spellings(payload)
+    candidates = [(tools[0], spelling) for spelling in inputs]
+    for variant in tools[1:]:
+        candidates.append((variant, inputs[0]))
+        candidates.extend((variant, spelling) for spelling in inputs[1:])
+    return candidates[:MAX_CANDIDATES]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command != "consume":  # pragma: no cover - argparse rejects others
         return EXIT_ERROR
-    try:
-        payload = json.loads(args.input_json or "{}")
-    except (TypeError, ValueError):
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = _read_payload(args)
     session = (args.session or "").strip() or "*"
     # ``None`` means the host did not report a model: the gate must not
     # reject a grant because of a binding it cannot see.
@@ -166,23 +324,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
 
     stores = resolve_stores(args.store)
+    candidates = _candidates(args.tool, payload)
+
     if enforcement == "audit":
         # Audit mode never blocks: it records what the gate would have done.
         covered = None
+        failures: list[str] = []
         for candidate in stores:
-            try:
-                covered = peek(candidate, session, model, args.tool, payload)
-            except Exception as exc:
-                print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-                return EXIT_ERROR
+            for tool, spelling in candidates:
+                try:
+                    covered = peek(candidate, session, model, tool, spelling)
+                except Exception as exc:
+                    # One unreadable store must not hide the other stores.
+                    failures.append(f"{candidate}: {exc}")
+                    break
+                if covered is not None:
+                    break
             if covered is not None:
                 break
-        reason = (
-            "GoalAnchor audit mode: a one-time grant covers this operation, "
-            "which was not consumed"
-            if covered is not None
-            else f"GoalAnchor audit mode: {_deny_reason(args.tool)}"
-        )
+        if covered is not None:
+            reason = (
+                "GoalAnchor audit mode: a one-time grant covers this operation, "
+                "which was not consumed"
+            )
+        elif failures:
+            reason = (
+                f"GoalAnchor audit mode: the grant store could not be read ({failures[0]}); "
+                "no grant could be checked for this operation"
+            )
+        else:
+            reason = f"GoalAnchor audit mode: {_deny_reason(args.tool)}"
         _audit(
             store,
             session=session,
@@ -209,16 +380,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(reason)
         return EXIT_DENIED
 
+    grant = None
+    failures = []
     for candidate in stores:
-        try:
-            grant = consume(candidate, session, model, args.tool, payload)
-        except Exception as exc:  # fail closed: a broken store must not allow a tool
-            print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-            return EXIT_ERROR
+        for tool, spelling in candidates:
+            try:
+                grant = consume(candidate, session, model, tool, spelling)
+            except Exception as exc:  # one unreadable store must not hide the others
+                failures.append(f"{candidate}: {exc}")
+                break
+            if grant is not None:
+                break
         if grant is not None:
             break
     if grant is None:
         reason = _deny_reason(args.tool)
+        if failures:
+            reason = (
+                f"GoalAnchor: the grant store could not be read ({failures[0]}); "
+                "no one-time grant could be checked for this operation, "
+                "so the tool call is blocked"
+            )
         _audit(
             store,
             session=session,
@@ -229,7 +411,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             enforcement=enforcement,
         )
         print(reason)
-        return EXIT_DENIED
+        return EXIT_ERROR if failures else EXIT_DENIED
     _audit(
         store,
         session=session,
