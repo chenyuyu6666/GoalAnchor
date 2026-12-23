@@ -244,3 +244,33 @@ def python_executable(root: str | Path | None = None) -> str:
         if candidate.is_file():
             return str(candidate)
     return sys.executable
+
+
+def user_scope_interpreter(root: str | Path | None = None) -> str:
+    """Return an interpreter that does not live in the install-time project.
+
+    A user scope installation serves every project of the user, so it must
+    not run on the virtual environment of the checkout it was installed
+    from: that checkout can be moved or deleted, and a launcher whose
+    interpreter is gone cannot start the gate - the host then blocks every
+    mutating tool call.
+
+    The base interpreter of a virtual environment is outside the project, so
+    it survives the checkout; when even that cannot be found, the
+    interpreter on ``PATH`` is the last resort.
+    """
+
+    base = project_root(root)
+    candidate = Path(sys.executable)
+    try:
+        inside_project = candidate.resolve().is_relative_to(base.resolve())
+    except (OSError, ValueError):
+        inside_project = False
+    if not inside_project:
+        return sys.executable
+    base_prefix = Path(sys.base_prefix)
+    for name in ("python.exe", "python"):
+        fallback = base_prefix / name
+        if fallback.is_file():
+            return str(fallback)
+    return "python"

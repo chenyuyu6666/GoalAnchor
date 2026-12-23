@@ -490,6 +490,33 @@ def test_the_launcher_does_not_pin_the_install_time_project(
     assert str(paths.default_grants_path(project)) not in body
 
 
+def test_the_launcher_names_neither_the_install_time_project_nor_its_interpreter(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The launcher pins the enforcement mode and nothing else.
+
+    A launcher that names the install-time project puts that checkout on the
+    import path, so the gate may run whatever GoalAnchor package that
+    checkout carries - or fail to start when the checkout is gone.  An
+    interpreter inside the checkout fails the same way.
+    """
+
+    home, project = workspace
+    # The installer may well run from the virtual environment of the project
+    # it installs from.
+    inside = project / ".venv" / "Scripts" / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(inside))
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    body = (home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()).read_text(
+        encoding="utf-8"
+    )
+    assert str(project) not in body
+    assert str(inside) not in body
+
+
 def test_the_gate_reads_the_grant_store_of_the_project_the_session_runs_in(
     workspace: tuple[Path, Path],
     tmp_path: Path,

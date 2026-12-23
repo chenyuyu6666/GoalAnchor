@@ -198,6 +198,11 @@
   `grant_stores_read` 字段，列出门控实际会读的库（只列已存在的：门控从不创建库，不存在的库里
   不可能有授权）。StepCode 的 `grants_path`/`audit_path` 也改走共享解析，不再自己拼路径、
   不再写死库文件名。
+- **WorkBuddy 启动器此前仍把安装期项目写进 `PYTHONPATH`**：文档写的是"启动器只固定 enforcement
+  模式，不固定项目目录"，而启动器仍把安装期的 checkout 放进 `PYTHONPATH`——那个 checkout 一旦被
+  移动或删除，启动器就会指向一个过期或根本不存在的 GoalAnchor 包，门控起不来，宿主于是拦下所有
+  变更类调用。现在 `PYTHONPATH` 只有源码根；用户作用域的解释器也不再取自安装期项目的虚拟环境
+  （解释器就在那个 `.venv` 里时退到该虚拟环境的基础解释器）。
 - **MiniMax 门控此前可以靠参数里的一个字符串解锁**：判定"这次调用是不是 GoalAnchor 自己的 MCP
   调用"时，会递归扫描全部参数，任何一个嵌套字典里的 `server: "goalanchor"` 就把这次变更类调用
   放行——而那些参数只是被调工具的参数。现在只看执行器载荷顶层承载 server/tool 的字段，

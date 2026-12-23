@@ -27,7 +27,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -49,6 +48,7 @@ from .paths import (
     project_root,
     python_executable,
     skills_root,
+    user_scope_interpreter,
 )
 from .plugin import (
     DEFAULT_MATCHER,
@@ -226,7 +226,11 @@ def install(
     # on the project's virtual environment: that project can be moved or
     # deleted, and a launcher that cannot start makes the host block every
     # mutating tool call.
-    python = python_executable(root) if scope == "project" else sys.executable
+    # A user scope installation serves every project of the user, so it may
+    # not run on the virtual environment of the checkout it was installed
+    # from: that checkout can be moved or deleted, and a launcher whose
+    # interpreter is gone cannot start the gate.
+    python = python_executable(root) if scope == "project" else user_scope_interpreter(root)
     source_root = _source_root()
     mcp_path = mcp_config_path(mcp_scope, project=root, home=home) if mcp_scope != "off" else None
 
@@ -336,7 +340,7 @@ def install(
             "command": python,
             "args": ["-m", "goalanchor.mcp_server"],
             "env": {
-                "PYTHONPATH": pythonpath(source_root, root),
+                "PYTHONPATH": pythonpath(source_root),
                 # The MCP server writes into the grant store of the host that
                 # starts it.  Without this the server falls back to the
                 # default host, and the grant lands in a store this gate

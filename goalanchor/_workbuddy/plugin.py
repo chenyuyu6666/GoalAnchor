@@ -195,13 +195,16 @@ def mcp_script_name() -> str:
     return _script_name("goalanchor-workbuddy-mcp")
 
 
-def pythonpath(source_root: Path, project: Path) -> str:
-    """Return the ``PYTHONPATH`` value that exposes the goalanchor package."""
+def pythonpath(source_root: Path) -> str:
+    """Return the ``PYTHONPATH`` value that exposes the goalanchor package.
 
-    parts = [str(source_root)]
-    if project.resolve() != source_root.resolve():
-        parts.append(str(project))
-    return os.pathsep.join(parts)
+    Only the source root goes on the path.  The install-time project used to
+    go there as well, which froze the launcher's view of the workspace into
+    the checkout it was installed from: a project that moved or was deleted
+    left the launcher pointing at a stale package - or at nothing at all.
+    """
+
+    return str(source_root)
 
 
 def hook_launcher(
@@ -225,12 +228,12 @@ def hook_launcher(
         return (
             "@echo off\n"
             "setlocal\n"
-            f'set "PYTHONPATH={pythonpath(source_root, project)};%PYTHONPATH%"\n'
+            f'set "PYTHONPATH={pythonpath(source_root)};%PYTHONPATH%"\n'
             f'"{python}" -m goalanchor._workbuddy.hook --enforcement {enforcement}\n'
         )
     return (
         "#!/bin/sh\n"
-        f'export PYTHONPATH="{pythonpath(source_root, project)}:${{PYTHONPATH:-}}"\n'
+        f'export PYTHONPATH="{pythonpath(source_root)}:${{PYTHONPATH:-}}"\n'
         f'exec "{python}" -m goalanchor._workbuddy.hook --enforcement {enforcement}\n'
     )
 
@@ -242,12 +245,12 @@ def mcp_launcher(*, python: str, source_root: Path, project: Path) -> str:
         return (
             "@echo off\n"
             "setlocal\n"
-            f'set "PYTHONPATH={pythonpath(source_root, project)};%PYTHONPATH%"\n'
+            f'set "PYTHONPATH={pythonpath(source_root)};%PYTHONPATH%"\n'
             f'"{python}" -m goalanchor.mcp_server\n'
         )
     return (
         "#!/bin/sh\n"
-        f'export PYTHONPATH="{pythonpath(source_root, project)}:${{PYTHONPATH:-}}"\n'
+        f'export PYTHONPATH="{pythonpath(source_root)}:${{PYTHONPATH:-}}"\n'
         f'exec "{python}" -m goalanchor.mcp_server\n'
     )
 

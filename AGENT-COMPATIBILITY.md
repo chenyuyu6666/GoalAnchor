@@ -414,6 +414,11 @@ server：宿主自己的 `~/.workbuddy/mcp.json` 是 MCP server 唯一的声明�
 另一个授权库，于是每一次变更类调用都被判成"没有一次性授权"。重装安装器会重写启动器，
 所以 `--enforcement` 的切换立即生效。
 
+启动器里也**不出现安装期的项目与它的虚拟环境**：`PYTHONPATH` 只有源码根，用户作用域的解释器
+取自安装时正在运行的那个（若它就在安装期项目的 `.venv` 里，则退到该虚拟环境的基础解释器）。
+否则那个 checkout 一旦被移动或删除，启动器就会指向一个过期或根本不存在的 GoalAnchor 包，
+门控起不来——WorkBuddy 遇到命令起不来会拦下所有变更类调用。
+
 授权由 MCP server 签发、门控消费，两边必须指向同一个库，而 MCP server 的工作目录门控看不见：
 宿主按 MCP SDK 的约定用 `cwd = 条目里的 cwd ?? 宿主进程的工作目录` 启动 stdio server
 （在同族 CodeBuddy Code CLI 2.191.1 的安装包里读到：`cwdDir: this.serverParams.cwd ?? process.cwd()`），
