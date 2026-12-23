@@ -80,9 +80,9 @@ _EXTENSION_TEMPLATE = """\
 // The grant store is resolved at runtime from the working directory of the
 // host, so one user scope installation serves every project.
 
-import {{ appendFileSync, mkdirSync }} from "node:fs";
+import {{ appendFileSync, existsSync, mkdirSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
-import {{ dirname, join }} from "node:path";
+import {{ dirname, join, resolve }} from "node:path";
 
 const PYTHON = {python};
 const STORE = {store};
@@ -120,17 +120,48 @@ function runGate(arguments_, payload) {{
   }});
 }}
 
-// A check that could not run is recorded next to the grant store.  The
-// store is resolved at runtime, so this only reaches the audit trail when
-// the installation pinned it; otherwise the failure is reported on stderr,
-// where the host logs it.
+// The nearest directory that looks like a project root.  The grant store
+// lives below it and the audit trail next to the store: the helper resolves
+// the store the same way, so both write to the same file.
+function projectRoot() {{
+  let directory;
+  try {{
+    directory = resolve(process.cwd());
+  }} catch {{
+    return null;
+  }}
+  for (;;) {{
+    if (existsSync(join(directory, ".git")) || existsSync(join(directory, "pyproject.toml"))) {{
+      return directory;
+    }}
+    const parent = dirname(directory);
+    if (parent === directory) {{
+      return directory;
+    }}
+    directory = parent;
+  }}
+}}
+
+// The directory the audit trail lives in.  A pinned store names it; without
+// one the store is resolved at runtime, from the nearest project root of the
+// working directory of the host.
+function auditDirectory() {{
+  if (STORE) {{
+    return dirname(STORE);
+  }}
+  const root = projectRoot();
+  return root === null ? null : join(root, ".goalanchor", "stepcode");
+}}
+
+// A check that could not run is recorded next to the grant store, and
+// reported on stderr, where the host logs it.
 function recordFailure(tool, session, model, reason) {{
   process.stderr.write(`GoalAnchor: ${{reason}}\\n`);
-  if (!STORE) {{
-    return;
-  }}
   try {{
-    const directory = dirname(STORE);
+    const directory = auditDirectory();
+    if (directory === null) {{
+      return;
+    }}
     mkdirSync(directory, {{ recursive: true }});
     const record = {{
       ts: Date.now() / 1000,
@@ -191,19 +222,20 @@ export default (pi) => {{
     if (result.status === 0) {{
       return undefined;
     }}
+    if (ENFORCEMENT === "audit") {{
+      // Audit mode observes; it never blocks - not even when the helper
+      // could not decide.
+      recordFailure(
+        name,
+        session,
+        model,
+        `GoalAnchor audit mode: the grant check failed (exit ${{result.status}}); the tool call was allowed`,
+      );
+      return undefined;
+    }}
     if (result.error) {{
       // The helper never ran, so the gate did not decide anything.
       const detail = String(result.error.code ?? result.error.message ?? result.error);
-      if (ENFORCEMENT === "audit") {{
-        // Audit mode observes; it never blocks.
-        recordFailure(
-          name,
-          session,
-          model,
-          `GoalAnchor audit mode: the grant check could not run (${{detail}}); the tool call was allowed`,
-        );
-        return undefined;
-      }}
       return {{
         block: true,
         reason: `GoalAnchor: the grant check could not run (${{detail}}), so the tool call is blocked`,

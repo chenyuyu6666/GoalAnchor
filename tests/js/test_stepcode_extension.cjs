@@ -111,6 +111,18 @@ test('a grant issued for a number spelled as a float is consumed', async () => {
   );
 });
 
+test('a helper that runs and fails does not block in audit mode', async () => {
+  // The helper starts but cannot do its job, so it exits non-zero without a
+  // decision.  Audit mode observes: it never blocks a tool call.
+  const file = variant((source) =>
+    source
+      .replace(/const PYTHON = ".*";/, `const PYTHON = ${JSON.stringify(process.execPath)};`)
+      .replace(/const ENFORCEMENT = ".*";/, 'const ENFORCEMENT = "audit";'),
+  );
+  const handler = await loadHandlerFrom(file);
+  assert.equal(handler({ toolName: 'bash', input: { command: 'ls' } }, context), undefined);
+});
+
 test('a payload larger than a command line still reaches the gate', async () => {
   const handler = await loadHandler();
   // A command line holds 32767 characters on Windows and one legal
