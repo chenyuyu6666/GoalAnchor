@@ -115,6 +115,20 @@
 
 ### Fixed
 
+- **门控会读到 MCP server 真正写入的那个授权库**：授权由 MCP server 签发、门控消费，两边必须指向
+  同一个库，而 MCP server 的工作目录门控看不见——宿主按 MCP SDK 的约定用
+  `cwd = 条目里的 cwd ?? 宿主进程的工作目录` 启动 stdio server（同族 CodeBuddy Code CLI 2.191.1
+  的安装包里是 `cwdDir: this.serverParams.cwd ?? process.cwd()`），MiniMax Code 则固定用 home 目录。
+  此前 WorkBuddy 只读事件 `cwd` 推导出的那一个库，StepCode 只读门控进程工作目录下的那一个库：
+  只要两者不同，签发的授权就永远读不到，于是每一次变更类调用都被判成"没有一次性授权"。
+  现在三个门控都读几个可能的库（会话项目、门控工作目录、home 目录）；授权仍绑定会话与精确操作，
+  读第二个库不会放宽授权范围。门控也**不再创建库**：库由签发授权的 MCP server 创建。
+- **StepCode 的拦截扩展有了行为测试**：扩展是从 Python 模板生成的 JavaScript，Python 侧另有一份
+  分类规则，两份实现可能各自漂移——PR #66 修掉的死锁（扩展拦死 `goalanchor__goalanchor_preflight`）
+  在 Python 侧有断言，JS 侧此前完全没有测试，CI 的 JavaScript 检查也只覆盖两个上游脚本。
+  现在新增 `tests/js/test_stepcode_extension.cjs`，用 `node --test` 驱动真实渲染出的扩展：
+  只读工具放行、GoalAnchor 自身的 MCP 工具放行、无授权的变更类调用被拦、有精确授权的调用放行且
+  授权一次性、工具名与参数里的引号/反斜杠/中文不会破坏扩展。
 - **StepCode 门控不再拦死自己的授权签发方**：扩展此前对 `{find, grep, ls, read}` 之外的工具一律
   fail-closed，而 StepCode 把 MCP 工具暴露为 `<server>__<tool>`，于是
   `goalanchor__goalanchor_preflight` 本身被拦——签发授权的那一次调用无法执行，授权流程永远无法开始，

@@ -168,7 +168,10 @@ def install(
         "agents_dir": str(agents_dir),
         "plugin_dir": str(plugin_dir),
         "grants_path": str(store),
-        "grants_path_is_install_time": True,
+        "grants_resolution": (
+            "runtime: the guard resolves the store from the working directory of "
+            "the host, so one installation serves every project"
+        ),
         "enforcement": enforcement,
         "python": interpreter,
         "written": written,

@@ -84,6 +84,19 @@ def test_tool_classification_follows_the_verified_minimax_tool_names() -> None:
     assert hook.GATE_MATCHER == "bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+"
 
 
+def test_an_mcp_tool_that_chains_an_action_is_not_read_only() -> None:
+    """The read-only verdict comes from the name, so the name has to be read
+    carefully: "search_and_replace" changes the workspace."""
+
+    assert hook.classify("mcp__magpie__web_search") == "read-only"
+    assert hook.classify("mcp__magpie__get_user_profile") == "read-only"
+    assert hook.classify("mcp__magpie__stats") == "read-only"
+    assert hook.classify("mcp__magpie__search_and_replace") == "mutating"
+    assert hook.classify("mcp__magpie__check_and_apply") == "mutating"
+    assert hook.classify("mcp__magpie__read_and_write") == "mutating"
+    assert hook.requires_grant("mcp__magpie__search_and_replace") is True
+
+
 def test_the_grant_issuer_is_never_gated() -> None:
     """The tool that issues the grants has to reach the MCP server.
 

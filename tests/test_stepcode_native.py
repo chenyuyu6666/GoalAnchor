@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -248,6 +250,108 @@ def test_the_store_is_resolved_from_the_working_directory(
     monkeypatch.chdir(project)
 
     assert guard_cli.resolve_store() == project / ".goalanchor" / "stepcode" / "grants.sqlite3"
+
+
+def test_the_guard_finds_a_grant_the_mcp_server_wrote_in_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host may start the MCP server in the home directory.
+
+    The grant is written there, so the gate has to look there as well.
+    """
+
+    from goalanchor import _grants
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    store = _grants.host_store_path("stepcode", project_root=home)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    # The guard runs somewhere else, so only the home store holds the grant.
+    monkeypatch.chdir(tmp_path)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+
+
+def test_the_guard_does_not_create_a_grant_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store belongs to the MCP server that issues the grants."""
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            "{}",
+        ]
+    )
+
+    assert code == guard_cli.EXIT_DENIED
+    # The audit trail is written, but no grant store is created.
+    from goalanchor import _grants
+
+    assert not _grants.host_store_path("stepcode", project_root=tmp_path).exists()
+    assert not _grants.host_store_path("stepcode", project_root=home).exists()
+
+
+def test_the_extension_behaviour_suite(tmp_path: Path) -> None:
+    """The extension is JavaScript generated from a Python template.
+
+    The python side carries its own copy of the classification rules, so the
+    rendered extension is the only place where the two can drift apart: the
+    node suite drives the real extension, including the exemption that keeps
+    the grant issuer reachable.
+    """
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node required for the StepCode extension tests")
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    extension = tmp_path / "goalanchor-guard.mjs"
+    extension.write_text(
+        render_extension(python=sys.executable, store_path=str(store), enforcement="enforce"),
+        encoding="utf-8",
+    )
+
+    completed = subprocess.run(
+        [node, "--test", "tests/js/test_stepcode_extension.cjs"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=120,
+        encoding="utf-8",
+        env={**os.environ, "GOALANCHOR_TEST_EXTENSION": str(extension)},
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_review_profiles_carry_the_role_contract() -> None:

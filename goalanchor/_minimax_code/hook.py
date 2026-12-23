@@ -83,6 +83,9 @@ TRUSTED_MCP_SERVERS = frozenset({"goalanchor"})
 #: the call is a mutation unless it targets the GoalAnchor server itself.
 MCP_EXECUTOR_TOOLS = frozenset({"mcp_invoke"})
 
+#: MCP tool names that are read-only on their own.
+_READ_ONLY_MCP_NAMES = frozenset({"stats", "capabilities"})
+
 #: MCP tool names that only read.  The host does not report whether an MCP
 #: tool mutates, so the name is the only signal the gate has; anything that
 #: is not recognisably read-only is treated as a mutation.
@@ -102,10 +105,26 @@ _READ_ONLY_MCP_PREFIXES = (
     "check_",
     "count_",
     "info_",
+    "web_",
     "stats",
     "capabilities",
-    "web_",
 )
+
+#: A name that chains a second action is a mutation even when it starts with
+#: a read-only prefix: "search_and_replace" changes the workspace.
+_COMPOUND_ACTION_WORDS = frozenset({"and", "or", "then", "plus"})
+
+
+def _is_read_only_mcp_tool(name: str) -> bool:
+    """Return whether an MCP tool name reads only."""
+
+    if name in _READ_ONLY_MCP_NAMES:
+        return True
+    for prefix in _READ_ONLY_MCP_PREFIXES:
+        if name.startswith(prefix):
+            remainder = name[len(prefix) :].lstrip("_")
+            return remainder.split("_")[0] not in _COMPOUND_ACTION_WORDS
+    return False
 
 #: The fields of an MCP executor call that carry the server name.
 _SERVER_KEYS = ("server", "serverName", "server_name")
@@ -157,7 +176,7 @@ def classify(tool_name: str | None) -> str:
         server, _, tool = name[len(MCP_PREFIX) :].partition("__")
         if server in TRUSTED_MCP_SERVERS:
             return "read-only"
-        if tool.startswith(_READ_ONLY_MCP_PREFIXES):
+        if _is_read_only_mcp_tool(tool):
             return "read-only"
         return "mutating"
     return "unknown"
@@ -399,10 +418,13 @@ def _decide_event(event: Mapping[str, Any], enforcement: str) -> tuple[str, str 
     home_store = paths.home_grants_path()
     if home_store != stores[0]:
         stores.append(home_store)
+    # Only stores that exist are read: the MCP server that issues the grants
+    # creates the store, and a store that does not exist cannot hold a grant.
+    existing = [store for store in stores if store.is_file()]
     return decide(
         event,
         enforcement=enforcement,
-        store_paths=stores,
+        store_paths=existing,
         audit_path=paths.audit_path(root),
     )
 

@@ -157,13 +157,52 @@ def grants_path(root: str | Path | None = None) -> Path:
     The MCP preflight tool writes grants with
     :func:`goalanchor._grants.host_store_path`, so the hook has to read the
     very same file.  ``GOALANCHOR_WORKBUDDY_GRANTS`` overrides it when the
-    launcher pins an exact path.
+    user pins an exact path; the launcher does not pin one, because the
+    install-time project is not necessarily the project the session runs in.
     """
 
     override = os.environ.get(GRANTS_ENV, "").strip()
     if override:
         return Path(override).expanduser()
     return default_grants_path(root)
+
+
+def home_grants_path() -> Path:
+    """Return the grant store below the user's home directory.
+
+    A host starts the GoalAnchor MCP server with the working directory of its
+    own process unless the MCP entry names another one, and that server is
+    what issues the grants.  The home directory is therefore a second place a
+    grant can land.
+    """
+
+    return default_grants_path(Path.home())
+
+
+def candidate_grant_stores(root: str | Path | None = None) -> list[Path]:
+    """Return the grant stores the gate may read, most specific first.
+
+    The grant is written by the MCP server, whose working directory the gate
+    cannot see.  Three anchors are plausible and cheap to check: the project
+    the session runs in, the working directory of the host process - which is
+    where the MCP server starts unless its entry names another directory - and
+    the user's home directory.
+
+    Only stores that already exist are returned.  The gate never creates one:
+    the MCP server that issues the grants creates the store, and a store that
+    does not exist cannot hold a grant.
+    """
+
+    override = os.environ.get(GRANTS_ENV, "").strip()
+    if override:
+        pinned = Path(override).expanduser()
+        return [pinned] if pinned.is_file() else []
+    candidates = (default_grants_path(root), default_grants_path(), home_grants_path())
+    stores: list[Path] = []
+    for candidate in candidates:
+        if candidate not in stores and candidate.is_file():
+            stores.append(candidate)
+    return stores
 
 
 def default_grants_path(root: str | Path | None = None) -> Path:

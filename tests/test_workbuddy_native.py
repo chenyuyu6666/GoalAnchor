@@ -190,6 +190,11 @@ def test_an_internal_error_fails_closed_for_a_mutation(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _home, project = workspace
+    # The gate only reads stores that exist, so the store has to be there for
+    # the read to fail in the first place.
+    store = _store(project)
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.touch()
 
     def boom(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("grant store is unreadable")
@@ -198,7 +203,7 @@ def test_an_internal_error_fails_closed_for_a_mutation(
     code, payload, raw = _run_hook(
         monkeypatch,
         capsys,
-        _event("Edit", {"file_path": "a.txt"}),
+        _event("Edit", {"file_path": "a.txt"}, cwd=str(project)),
         ["--enforcement", "enforce"],
     )
     assert code == 0
@@ -432,6 +437,25 @@ def test_the_gate_reads_the_grant_store_of_the_project_the_session_runs_in(
     assert payload["hookSpecificOutput"]["permissionDecision"] == "allow"
 
 
+def test_an_mcp_tool_that_chains_an_action_is_not_read_only(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The read-only verdict comes from the name, so the name has to be read
+    carefully: "search_and_replace" changes the workspace."""
+
+    _home, project = workspace
+    assert hook.classify_tool("mcp__magpie__web_search") == "read_only"
+    assert hook.classify_tool("mcp__magpie__get_user_profile") == "read_only"
+    assert hook.classify_tool("mcp__magpie__search_and_replace") == "mutating"
+    assert hook.classify_tool("mcp__magpie__check_and_apply") == "mutating"
+    result = hook.decide_pre_tool_use(
+        _event("mcp__magpie__search_and_replace", {"query": "x"}),
+        enforcement="enforce",
+        root=project,
+    )
+    assert result["allowed"] is False
+
+
 def test_verify_does_not_report_a_hook_file_that_is_never_written(
     workspace: tuple[Path, Path],
 ) -> None:
@@ -442,6 +466,67 @@ def test_verify_does_not_report_a_hook_file_that_is_never_written(
 
     assert "plugin_hooks" not in report
     assert "plugin_hooks_exists" not in report
+
+
+def test_the_gate_finds_a_grant_the_mcp_server_wrote_in_another_directory(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The grant is written where the MCP server was started.
+
+    The gate cannot see that directory, so it reads the store of the process
+    it runs in as well.  Without that, a host that starts the MCP server
+    somewhere else than the session would deny every mutating call.
+    """
+
+    _home, project = workspace
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    _grants.issue(
+        paths.default_grants_path(other),
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+    # The gate runs in `other`, the session runs in `project`.
+    monkeypatch.chdir(other)
+
+    _code, payload, _out = _run_hook(
+        monkeypatch,
+        capsys,
+        _event("Bash", {"command": "echo ok"}, cwd=str(project)),
+        ["--enforcement", "enforce"],
+    )
+
+    assert payload["allowed"] is True
+
+
+def test_the_gate_does_not_create_a_grant_store(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The store belongs to the MCP server that issues the grants.
+
+    A store that does not exist cannot hold a grant, so the gate has no
+    reason to create one - and creating it would litter the directories the
+    host happens to run in.
+    """
+
+    _home, project = workspace
+
+    _code, payload, _out = _run_hook(
+        monkeypatch,
+        capsys,
+        _event("Bash", {"command": "echo ok"}, cwd=str(project)),
+        ["--enforcement", "enforce"],
+    )
+
+    assert payload["allowed"] is False
+    assert not paths.default_grants_path(project).exists()
 
 
 # --------------------------------------------------------------------------

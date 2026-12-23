@@ -90,7 +90,13 @@ def project_agents_dir(project_root: str | Path) -> Path:
 
 
 def grants_path(project_root: str | Path | None = None) -> Path:
-    """Return the cross-process grant store used by the guard extension."""
+    """Return the cross-process grant store of one project.
+
+    The guard extension does not pin a store: it resolves the store at
+    runtime from the working directory of the host, which is where the MCP
+    server that issues the grants runs in as well.  This helper is the
+    per-project path the installer reports.
+    """
 
     base = Path(project_root).expanduser().resolve() if project_root is not None else Path.cwd()
     return base / ".goalanchor" / "stepcode" / "grants.sqlite3"

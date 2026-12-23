@@ -75,6 +75,32 @@ def resolve_store(store: str | None = None) -> Path:
     return host_store_path(HOST)
 
 
+def resolve_stores(store: str | None = None) -> list[Path]:
+    """Return the grant stores the gate may read, most specific first.
+
+    The grant is written by the MCP server, whose working directory the gate
+    cannot see.  Two anchors are plausible and cheap to check: the working
+    directory of the host process - where the MCP server starts unless its
+    entry names another directory - and the user's home directory.
+
+    Only stores that already exist are returned.  The gate never creates one:
+    the MCP server that issues the grants creates the store, and a store that
+    does not exist cannot hold a grant.
+    """
+
+    if store:
+        # An explicitly pinned store is used whether or not it exists yet.
+        return [Path(store).expanduser()]
+    from .._grants import host_store_path
+
+    candidates = (host_store_path(HOST), host_store_path(HOST, project_root=Path.home()))
+    stores: list[Path] = []
+    for candidate in candidates:
+        if candidate not in stores and candidate.is_file():
+            stores.append(candidate)
+    return stores
+
+
 def audit_path(store: Path) -> Path:
     """Return the audit file the gate appends its decisions to."""
 
@@ -142,12 +168,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"GoalAnchor: the grant store could not be resolved ({exc}); blocking the tool call")
         return EXIT_ERROR
 
+    stores = resolve_stores(args.store)
+    if not stores:
+        # No store holds a grant: nothing was ever issued for this host.
+        reason = _deny_reason(args.tool)
+        _audit(
+            store,
+            session=session,
+            model=model,
+            tool=args.tool,
+            decision="deny",
+            reason=reason,
+            enforcement=enforcement,
+        )
+        print(reason)
+        return EXIT_DENIED
+
     if enforcement == "audit":
-        try:
-            grant = peek(store, session, model, args.tool, payload)
-        except Exception as exc:
-            print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-            return EXIT_ERROR
+        for candidate in stores:
+            try:
+                grant = peek(candidate, session, model, args.tool, payload)
+            except Exception as exc:
+                print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
+                return EXIT_ERROR
+            if grant is not None:
+                break
         reason = (
             "GoalAnchor audit mode: a one-time grant covers this operation, "
             "which was not consumed"
@@ -165,11 +210,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_ALLOWED
 
-    try:
-        grant = consume(store, session, model, args.tool, payload)
-    except Exception as exc:  # fail closed: a broken store must not allow a tool
-        print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-        return EXIT_ERROR
+    for candidate in stores:
+        try:
+            grant = consume(candidate, session, model, args.tool, payload)
+        except Exception as exc:  # fail closed: a broken store must not allow a tool
+            print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
+            return EXIT_ERROR
+        if grant is not None:
+            break
     if grant is None:
         reason = _deny_reason(args.tool)
         _audit(

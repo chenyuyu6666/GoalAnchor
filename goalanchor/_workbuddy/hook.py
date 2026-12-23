@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from .._grants import consume as _consume
-from .paths import MARKER, ROOT_ENV, audit_path, grants_path, project_root
+from .paths import MARKER, ROOT_ENV, audit_path, candidate_grant_stores, project_root
 
 #: Tools that change the workspace.  WorkBuddy ships the same set as its own
 #: dangerous-tool list (``Bash``, ``PowerShell``, ``Write``, ``Edit``,
@@ -91,6 +91,25 @@ _READ_ONLY_MCP_PREFIXES = (
     "capabilities",
     "web_",
 )
+
+#: MCP tool names that are read-only on their own.
+_READ_ONLY_MCP_NAMES = frozenset({"stats", "capabilities"})
+
+#: A name that chains a second action is a mutation even when it starts with
+#: a read-only prefix: "search_and_replace" changes the workspace.
+_COMPOUND_ACTION_WORDS = frozenset({"and", "or", "then", "plus"})
+
+
+def _is_read_only_mcp_tool(name: str) -> bool:
+    """Return whether an MCP tool name reads only."""
+
+    if name in _READ_ONLY_MCP_NAMES:
+        return True
+    for prefix in _READ_ONLY_MCP_PREFIXES:
+        if name.startswith(prefix):
+            remainder = name[len(prefix) :].lstrip("_")
+            return remainder.split("_")[0] not in _COMPOUND_ACTION_WORDS
+    return False
 
 #: The wildcard the shared grant store understands for an unbound value.
 WILDCARD = "*"
@@ -191,7 +210,7 @@ def classify_tool(tool: str) -> str:
         server, name = mcp_parts(tool)
         if server in TRUSTED_MCP_SERVERS:
             return "read_only"
-        if name.startswith(_READ_ONLY_MCP_PREFIXES):
+        if _is_read_only_mcp_tool(name):
             return "read_only"
         return "mutating"
     return "unknown"
@@ -285,13 +304,19 @@ def consume_grant(
     tool_input: Mapping[str, Any],
     root: str | Path | None = None,
 ) -> dict[str, Any] | None:
-    """Consume one grant for this exact operation, or return ``None``."""
+    """Consume one grant for this exact operation, or return ``None``.
 
-    store = grants_path(root)
-    for conversation, bound_model in _binding_candidates(event):
-        grant = _consume(store, conversation, bound_model, tool, tool_input)
-        if grant is not None:
-            return grant
+    The gate reads every store the MCP server could have written to: the
+    project of the session, the working directory of the host process and the
+    user's home directory.  A grant is bound to the session and to the exact
+    operation, so reading a second store cannot widen what is authorised.
+    """
+
+    for store in candidate_grant_stores(root):
+        for conversation, bound_model in _binding_candidates(event):
+            grant = _consume(store, conversation, bound_model, tool, tool_input)
+            if grant is not None:
+                return grant
     return None
 
 
