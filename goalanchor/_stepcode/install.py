@@ -19,10 +19,12 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .._hosts.stepcode import register_stepcode, write_text
+from .._hosts.stepcode import SERVER_NAME, merge_mcp_server, register_stepcode, write_text
 from . import paths as stepcode_paths
 from .agents import render_profiles
 from .guard import ENFORCEMENT_MODES, render_extension
@@ -33,6 +35,14 @@ PLUGIN_DESCRIPTION = (
     "GoalAnchor: the portable guard for a formed plan, patch or agent conclusion "
     "before investigation or execution."
 )
+
+#: The environment variable the MCP server reads to learn which host it
+#: serves.  Every host keeps its own grant store, so a server that does not
+#: know its host issues the grants into a store the host's gate never reads.
+HOST_ENVIRONMENT = "GOALANCHOR_HOST"
+
+#: The host key this adapter writes into the MCP server environment.
+HOST_KEY = "stepcode"
 
 
 def python_executable(root: str | Path | None = None) -> str:
@@ -158,6 +168,7 @@ def install(
             skill_root=None,
             dry_run=dry_run,
         )
+        mcp_result = _name_the_host(config_file, mcp_result, dry_run=dry_run)
 
     return {
         "host": "stepcode",
@@ -168,13 +179,48 @@ def install(
         "agents_dir": str(agents_dir),
         "plugin_dir": str(plugin_dir),
         "grants_path": str(store),
-        "grants_path_is_install_time": True,
+        "grant_stores_read": [str(path) for path in stepcode_paths.candidate_grant_stores()],
+        "grants_resolution": (
+            "runtime: the guard resolves the store from the working directory of "
+            "the host, so one installation serves every project"
+        ),
         "enforcement": enforcement,
         "python": interpreter,
         "written": written,
         "skipped": skipped,
         "mcp": mcp_result,
     }
+
+
+def _name_the_host(config_file: Path, result: dict[str, Any], *, dry_run: bool) -> dict[str, Any]:
+    """Name this host in the MCP server entry.
+
+    The MCP server issues the grants for one host, and every host keeps its
+    own grant store.  A server that does not know its host issues the
+    grants into another host's store, and the gate of this host never reads
+    them: every operation would be denied although it was approved.  The
+    host is therefore named in the environment of the server entry.
+    """
+
+    text = config_file.read_text(encoding="utf-8") if config_file.exists() else ""
+    try:
+        document = tomllib.loads(text) if text.strip() else {}
+    except tomllib.TOMLDecodeError:
+        return result
+    servers = document.get("mcp_servers")
+    entry = servers.get(SERVER_NAME) if isinstance(servers, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return result
+    environment = dict(entry.get("env") or {})
+    environment[HOST_ENVIRONMENT] = HOST_KEY
+    merged = merge_mcp_server(
+        text,
+        SERVER_NAME,
+        {**entry, "env": environment},
+    )
+    if merged != text and not dry_run:
+        write_text(config_file, merged)
+    return {**result, "host_environment": environment}
 
 
 def verify(
@@ -227,7 +273,7 @@ def _installed_enforcement(extension: Path) -> str | None:
     except OSError:
         return None
     for mode in ENFORCEMENT_MODES:
-        if f"const ENFORCEMENT = {mode!r}" in source:
+        if f"const ENFORCEMENT = {json.dumps(mode)}" in source:
             return mode
     return None
 

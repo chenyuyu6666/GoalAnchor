@@ -195,13 +195,16 @@ def mcp_script_name() -> str:
     return _script_name("goalanchor-workbuddy-mcp")
 
 
-def pythonpath(source_root: Path, project: Path) -> str:
-    """Return the ``PYTHONPATH`` value that exposes the goalanchor package."""
+def pythonpath(source_root: Path) -> str:
+    """Return the ``PYTHONPATH`` value that exposes the goalanchor package.
 
-    parts = [str(source_root)]
-    if project.resolve() != source_root.resolve():
-        parts.append(str(project))
-    return os.pathsep.join(parts)
+    Only the source root goes on the path.  The install-time project used to
+    go there as well, which froze the launcher's view of the workspace into
+    the checkout it was installed from: a project that moved or was deleted
+    left the launcher pointing at a stale package - or at nothing at all.
+    """
+
+    return str(source_root)
 
 
 def hook_launcher(
@@ -225,12 +228,12 @@ def hook_launcher(
         return (
             "@echo off\n"
             "setlocal\n"
-            f'set "PYTHONPATH={pythonpath(source_root, project)};%PYTHONPATH%"\n'
+            f'set "PYTHONPATH={pythonpath(source_root)};%PYTHONPATH%"\n'
             f'"{python}" -m goalanchor._workbuddy.hook --enforcement {enforcement}\n'
         )
     return (
         "#!/bin/sh\n"
-        f'export PYTHONPATH="{pythonpath(source_root, project)}:${{PYTHONPATH:-}}"\n'
+        f'export PYTHONPATH="{pythonpath(source_root)}:${{PYTHONPATH:-}}"\n'
         f'exec "{python}" -m goalanchor._workbuddy.hook --enforcement {enforcement}\n'
     )
 
@@ -242,21 +245,33 @@ def mcp_launcher(*, python: str, source_root: Path, project: Path) -> str:
         return (
             "@echo off\n"
             "setlocal\n"
-            f'set "PYTHONPATH={pythonpath(source_root, project)};%PYTHONPATH%"\n'
+            f'set "PYTHONPATH={pythonpath(source_root)};%PYTHONPATH%"\n'
             f'"{python}" -m goalanchor.mcp_server\n'
         )
     return (
         "#!/bin/sh\n"
-        f'export PYTHONPATH="{pythonpath(source_root, project)}:${{PYTHONPATH:-}}"\n'
+        f'export PYTHONPATH="{pythonpath(source_root)}:${{PYTHONPATH:-}}"\n'
         f'exec "{python}" -m goalanchor.mcp_server\n'
     )
 
 
 def write_text(path: Path, body: str) -> None:
-    """Write one text file with LF endings, creating the parent directory."""
+    """Write one text file atomically, keeping a ``.bak`` of the old file.
+
+    The launcher is rewritten on every install, and the host may read it
+    while it is being written: a half-written command makes the host block
+    *every* mutating tool call.  The temporary file plus ``os.replace``
+    makes the swap atomic, and the backup is the way back to the last
+    working launcher.
+    """
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+    payload = body.replace("\r\n", "\n")
+    if path.exists():
+        shutil.copy2(path, path.with_name(path.name + ".bak"))
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(payload, encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
     if not _WINDOWS:
         try:
             path.chmod(0o755)
@@ -287,21 +302,24 @@ def write_plugin(
     """
 
     plugin_dir.mkdir(parents=True, exist_ok=True)
-    # The package deliberately carries no hook declaration and no launcher:
-    # the gate runs from ``settings.json`` through a launcher that lives
-    # outside the package.  A second copy inside the package would deny a
-    # granted operation once the host registers the plugin, and it would go
-    # stale as soon as the enforcement mode changed.
+    # The package deliberately carries no hook declaration, no launcher and
+    # no MCP declaration: the gate runs from ``settings.json`` through a
+    # launcher that lives outside the package, and the MCP server is
+    # registered in the host's own MCP configuration.  A second copy inside
+    # the package would deny a granted operation once the host registers
+    # the plugin, and it would go stale as soon as the enforcement mode
+    # changed.  A package MCP declaration is worse than none: it names the
+    # bare interpreter without the module argument, so the server would
+    # never start, and it pins the server to the package directory, where
+    # the gate does not look for the grant store.
+    for legacy in ("scripts", "hooks", ".claude-plugin"):
+        stale = plugin_dir / legacy
+        if stale.is_dir():
+            shutil.rmtree(stale, ignore_errors=True)
+
     manifest_value = manifest()
 
     write_json(plugin_dir / MANIFEST_DIR / MANIFEST_FILE, manifest_value)
-    write_json(
-        plugin_dir / MCP_FILE,
-        mcp_config(
-            "python",
-            env={"PYTHONPATH": pythonpath(source_root, project)},
-        ),
-    )
 
     skill_target = plugin_dir / SKILL_DIR
     copied = False
@@ -315,7 +333,7 @@ def write_plugin(
         "plugin_dir": str(plugin_dir),
         "manifest": str(plugin_dir / MANIFEST_DIR / MANIFEST_FILE),
         "hooks": None,
-        "mcp": str(plugin_dir / MCP_FILE),
+        "mcp": None,
         "skill": str(skill_target) if copied else None,
         "skill_copied": copied,
         "matcher": matcher,

@@ -16,8 +16,11 @@ Tools exposed:
                            one-time host-consumable grants for exact operations
 
 The MCP server never executes a host tool. ``goalanchor_preflight`` only writes a
-grant that an Antigravity PreToolUse hook can consume; the host remains
-responsible for enforcing it.
+grant that a native host gate can consume; the host remains responsible for
+enforcing it.  The grant goes into the store of the host the ``host`` argument
+names.  When the caller names none, the server takes the host from the
+``GOALANCHOR_HOST`` environment variable of its own MCP entry - the entry every
+native host writes - and falls back to ``antigravity``.
 
 Run:
     python -m goalanchor.mcp_server
@@ -26,6 +29,7 @@ Run:
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -62,6 +66,8 @@ def _gate_result(phase: str, record: Any) -> dict[str, Any]:
 
 
 def _tool_specs() -> list[dict[str, Any]]:
+    from ._grants import HOST_ENV
+
     return [
         {
             "name": "goalanchor_gate",
@@ -100,7 +106,11 @@ def _tool_specs() -> list[dict[str, Any]]:
                     "host": {
                         "type": "string",
                         "enum": ["antigravity", "workbuddy", "minimax", "stepcode"],
-                        "description": "native host whose grant store receives the grants",
+                        "description": (
+                            "native host whose grant store receives the grants; "
+                            f"defaults to the {HOST_ENV} environment variable of the "
+                            "MCP entry, and to antigravity when that is unset"
+                        ),
                     },
                     "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
                     "record": {"type": "object"},
@@ -143,7 +153,7 @@ def _call_tool(name: str, arguments: Any) -> dict[str, Any]:
         }
         return _text_result(json.dumps(payload, ensure_ascii=False, indent=1))
     if name == "goalanchor_preflight":
-        from ._grants import GRANT_STORE_DIRS, host_store_path, issue
+        from ._grants import DEFAULT_HOST, GRANT_STORE_DIRS, HOST_ENV, host_store_path, issue
         from .pi_desktop import evaluate_preflight
 
         conversation_id = args.get("conversation_id", "")
@@ -152,9 +162,15 @@ def _call_tool(name: str, arguments: Any) -> dict[str, Any]:
         model = args.get("model", "")
         if not isinstance(model, str):
             raise ValueError("model must be a string when provided")
-        host = args.get("host", "antigravity")
-        if not isinstance(host, str):
-            raise ValueError("host must be a string when provided")
+        if "host" in args:
+            host = args["host"]
+            if not isinstance(host, str):
+                raise ValueError("host must be a string when provided")
+        else:
+            # The host that started this server says which store it reads.
+            # Without it a grant would land in the default host's store,
+            # where the gate of the calling host never looks for it.
+            host = os.environ.get(HOST_ENV, "").strip() or DEFAULT_HOST
         if host.strip().lower() not in GRANT_STORE_DIRS:
             allowed = ", ".join(sorted(GRANT_STORE_DIRS))
             raise ValueError(f"unknown grant host {host!r}; choose one of: {allowed}")

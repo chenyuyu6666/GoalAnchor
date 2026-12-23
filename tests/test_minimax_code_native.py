@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -80,8 +82,86 @@ def test_tool_classification_follows_the_verified_minimax_tool_names() -> None:
     # The generic MCP executor reaches every MCP tool, so it is gated too.
     assert hook.classify("mcp_invoke") == "mutating"
     assert hook.requires_grant("mcp_invoke") is True
-    # The gate matches the mutating tools and the MCP calls.
-    assert hook.GATE_MATCHER == "bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+"
+    # The gate registers without a matcher: the host matches a matcher as a
+    # list of exact alternatives, so a pattern would never match an MCP tool
+    # call and every one of them would bypass the gate.
+    assert hook.GATE_MATCHER is None
+
+
+def test_a_grant_bound_to_another_model_is_not_consumable(tmp_path: Path) -> None:
+    """The host reports the model, so the binding holds."""
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "sess-1", "another-model", [{"tool": "write", "input": {"path": "a.txt"}}])
+
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}), enforcement="enforce", store_paths=[store]
+    )
+
+    assert decision == "deny"
+
+
+def test_a_grant_bound_to_a_model_is_consumable_when_the_host_reports_none(
+    tmp_path: Path,
+) -> None:
+    """The gate must not reject a grant because of a binding it cannot see."""
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "sess-1", "some-model", [{"tool": "write", "input": {"path": "a.txt"}}])
+
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}, model=""), enforcement="enforce", store_paths=[store]
+    )
+
+    assert decision == "allow"
+
+
+def test_an_mcp_tool_that_chains_an_action_is_not_read_only() -> None:
+    """The read-only verdict comes from the name, so the name has to be read
+    carefully: "search_replace" changes the workspace."""
+
+    for name in ("web_search", "get_user_profile", "get_file_contents"):
+        assert hook.classify(f"mcp__magpie__{name}") == "read-only", name
+    for name in (
+        "search_replace",
+        "web_write",
+        "read_write",
+        "list_files_and_remove",
+        "search_and_replace",
+    ):
+        assert hook.classify(f"mcp__magpie__{name}") == "mutating", name
+    assert hook.requires_grant("mcp__magpie__search_replace") is True
+
+
+def test_audit_mode_tells_a_covered_operation_from_an_uncovered_one(tmp_path: Path) -> None:
+    """Audit mode exists to answer exactly that question."""
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "sess-1", "model-1", [{"tool": "write", "input": {"path": "a.txt"}}])
+    audit = tmp_path / "audit.jsonl"
+
+    hook.decide(
+        _event("write", {"path": "a.txt"}),
+        enforcement="audit",
+        store_paths=[store],
+        audit_path=audit,
+    )
+    hook.decide(
+        _event("write", {"path": "other.txt"}),
+        enforcement="audit",
+        store_paths=[store],
+        audit_path=audit,
+    )
+
+    records = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
+    reasons = [record["reason"] for record in records]
+    assert any("covers this operation" in reason for reason in reasons)
+    assert any("no one-time grant covers" in reason for reason in reasons)
+    # Audit mode observes the grant, it does not consume it.
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}), enforcement="enforce", store_paths=[store]
+    )
+    assert decision == "allow"
 
 
 def test_the_grant_issuer_is_never_gated() -> None:
@@ -101,6 +181,76 @@ def test_the_grant_issuer_is_never_gated() -> None:
     assert hook.is_exempt("mcp_invoke", {"server": "magpie", "note": "goalanchor"}) is False
 
 
+def test_a_server_name_in_the_arguments_does_not_unlock_the_gate() -> None:
+    """The arguments of the called tool are not the server the executor reaches.
+
+    The payload of the generic executor is ``{"tool_name": ..., "arguments":
+    {...}}``, and the arguments belong to the called tool.  A server name in
+    there is an argument of that tool, so it must not exempt the call.
+    """
+
+    assert hook.is_exempt("mcp_invoke", {"tool_name": "x", "arguments": {"server": "goalanchor"}}) is False
+    assert (
+        hook.is_exempt(
+            "mcp_invoke",
+            {"tool_name": "x", "arguments": {"cfg": {"serverName": "goalanchor"}}},
+        )
+        is False
+    )
+    assert (
+        hook.is_exempt(
+            "mcp_invoke",
+            {"tool_name": "x", "arguments": {"server_name": "goalanchor"}},
+        )
+        is False
+    )
+    # The top level of the payload still names the server.
+    assert hook.is_exempt("mcp_invoke", {"server": "goalanchor", "arguments": {}}) is True
+
+
+def test_a_disambiguated_server_name_is_still_goalanchor() -> None:
+    """The host allocates a runtime name per source.
+
+    The same server is then registered under a disambiguated name
+    ("goalanchor_2").  The grant issuer has to stay reachable: a gate that
+    classified it as a mutation could never be granted anything.
+    """
+
+    for name in (
+        "mcp__goalanchor__goalanchor_preflight",
+        "mcp__goalanchor_2__goalanchor_preflight",
+        "mcp__GoalAnchor_2__goalanchor_preflight",
+    ):
+        assert hook.classify(name) == "read-only", name
+        assert hook.is_exempt(name, {}) is True, name
+        assert hook.requires_grant(name) is False, name
+
+
+def test_a_mcp_tool_that_publishes_is_not_read_only() -> None:
+    """A name the gate cannot read is not a name it may trust.
+
+    "web_publish" reads like a fetch, and it publishes.
+    """
+
+    for name in (
+        "web_publish",
+        "web_deploy",
+        "info_publish",
+        "web_share",
+        "web_export",
+        "web_release",
+        "web_print",
+        "web_overwrite",
+        "writefile",
+        "created",
+    ):
+        assert hook.classify(f"mcp__magpie__{name}") == "mutating", name
+        assert hook.requires_grant(f"mcp__magpie__{name}") is True, name
+    # The names that only read stay read-only.
+    for name in ("web_search", "web_fetch", "get_user_profile", "list_items", "stats"):
+        assert hook.classify(f"mcp__magpie__{name}") == "read-only", name
+
+
 def test_an_mcp_tool_call_needs_a_grant(tmp_path: Path) -> None:
     store = tmp_path / "grants.sqlite3"
     call = {"server": "magpie", "tool": "write_file", "arguments": {"path": "a.txt"}}
@@ -114,6 +264,82 @@ def test_an_mcp_tool_call_needs_a_grant(tmp_path: Path) -> None:
     issue(store, "sess-1", "model-1", [{"tool": "mcp_invoke", "input": call}])
     decision, _reason = hook.decide(event, enforcement="enforce", store_paths=[store])
 
+    assert decision == "allow"
+
+
+def test_the_second_gate_handler_of_one_event_does_not_deny_the_call(
+    tmp_path: Path,
+) -> None:
+    """The host runs the handlers of both scope files for one event.
+
+    The first handler consumes the one-time grant, and the second one would
+    find none left and deny the operation the first one had approved.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    claims = tmp_path / "claims.jsonl"
+    issue(store, "sess-1", "model-1", [{"tool": "write", "input": {"path": "a.txt"}}])
+    event = _event("write", {"path": "a.txt"})
+
+    first, _first_reason = hook.decide(
+        event, enforcement="enforce", store_paths=[store], claims_path=claims
+    )
+    second, _second_reason = hook.decide(
+        event, enforcement="enforce", store_paths=[store], claims_path=claims
+    )
+
+    assert first == "allow"
+    assert second == "allow"
+
+
+def test_a_recorded_claim_covers_only_the_operation_it_authorised(
+    tmp_path: Path,
+) -> None:
+    """The claim is the record of one tool call, not a general permission.
+
+    A different operation with the same identifier is a different call.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    claims = tmp_path / "claims.jsonl"
+    issue(store, "sess-1", "model-1", [{"tool": "write", "input": {"path": "a.txt"}}])
+
+    first, _ = hook.decide(
+        _event("write", {"path": "a.txt"}),
+        enforcement="enforce",
+        store_paths=[store],
+        claims_path=claims,
+    )
+    other, _ = hook.decide(
+        _event("write", {"path": "other.txt"}),
+        enforcement="enforce",
+        store_paths=[store],
+        claims_path=claims,
+    )
+
+    assert first == "allow"
+    assert other == "deny"
+
+
+def test_an_unknown_enforcement_mode_is_a_configuration_error(tmp_path: Path) -> None:
+    """A mistyped mode must not turn into a blanket deny.
+
+    The gate would report a missing grant instead of the configuration error
+    that actually happened.
+    """
+
+    with pytest.raises(hook.EnforcementModeError):
+        hook.decide(
+            _event("write", {"path": "a.txt"}),
+            enforcement="bogus",
+            store_paths=[tmp_path / "grants.sqlite3"],
+        )
+    # The mode is normalised, so a differently cased mode still works.
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}),
+        enforcement="OFF",
+        store_paths=[tmp_path / "grants.sqlite3"],
+    )
     assert decision == "allow"
 
 
@@ -243,18 +469,29 @@ def test_the_off_mode_allows_everything(tmp_path: Path) -> None:
 
 
 def _run_hook(event: dict[str, object], home: Path | None = None) -> subprocess.CompletedProcess[str]:
-    env = None
+    env = dict(os.environ)
     if home is not None:
-        env = {"USERPROFILE": str(home), "HOME": str(home), "PATH": "/usr/bin:/bin"}
-    return subprocess.run(
-        [sys.executable, "-m", "goalanchor._minimax_code.hook", "--enforcement", "enforce"],
-        input=json.dumps(event),
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=str(ROOT),
-        env=env,
-    )
+        env["USERPROFILE"] = str(home)
+        env["HOME"] = str(home)
+    # The gate keeps the state of the project the turn runs in - the audit log
+    # and the record of the tool calls that consumed a grant - next to that
+    # project, so the subprocess runs in a temporary one.
+    env["PYTHONPATH"] = str(ROOT)
+    workspace = Path(tempfile.mkdtemp(prefix="minimax-hook-"))
+    payload = dict(event)
+    payload["cwd"] = str(workspace)
+    try:
+        return subprocess.run(
+            [sys.executable, "-m", "goalanchor._minimax_code.hook", "--enforcement", "enforce"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(workspace),
+            env=env,
+        )
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
 
 
 def test_the_hook_writes_exactly_one_legal_json_object_on_stdout(tmp_path: Path) -> None:
@@ -305,6 +542,54 @@ def test_the_hook_consumes_a_grant_the_mcp_server_wrote_in_the_home_store(tmp_pa
     assert json.loads(completed.stdout) == {}
 
 
+def test_the_launcher_denies_the_call_when_the_package_cannot_be_imported(
+    tmp_path: Path,
+) -> None:
+    """A launcher that cannot start must not let the tool call through.
+
+    The runtime reads every exit code other than 0 or 2 as a failure and
+    continues as if the hook had not run, which is a fail-open.  The launcher
+    therefore denies the call itself.
+    """
+
+    text = plugin.render_hook_launcher(source_root=str(tmp_path / "gone"), version="0.10.3")
+    text = text.replace(
+        "from goalanchor._minimax_code.hook import main",
+        "from goalanchor._minimax_code.hook_missing import main",
+    )
+    launcher = tmp_path / "hook.py"
+    launcher.write_text(text, encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(launcher)],
+        input=json.dumps(_event("write", {"path": "a.txt"})),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(tmp_path),
+        env={**os.environ, "PYTHONPATH": ""},
+    )
+
+    assert completed.returncode == 2, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "failed closed" in payload["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_the_launcher_resolves_the_package_from_the_distribution_too(tmp_path: Path) -> None:
+    """A moved or deleted checkout must not stop the gate from starting.
+
+    The launcher tries the checkout first and the installed distribution
+    after it.
+    """
+
+    text = plugin.render_hook_launcher(source_root=str(tmp_path / "gone"), version="0.10.3")
+
+    assert "importlib.metadata" in text
+    assert 'distribution("goalanchor")' in text
+    assert "from goalanchor._minimax_code.hook import main" in text
+
+
 def test_the_hook_process_fails_closed_on_an_internal_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -338,7 +623,9 @@ def test_the_user_hooks_file_has_enabled_and_a_pretooluse_group(tmp_path: Path) 
     assert document["enabled"] is True
     groups = document["hooks"]["PreToolUse"]
     assert len(groups) == 1
-    assert groups[0]["matcher"] == "bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+"
+    # No matcher: the host matches a matcher as exact alternatives, so a
+    # pattern would let every MCP tool call bypass the gate.
+    assert "matcher" not in groups[0]
     handler = groups[0]["hooks"][0]
     assert handler["type"] == "command"
     assert handler["name"] == "goalanchor-gate"
@@ -427,7 +714,9 @@ def test_the_plugin_package_has_the_expected_layout(tmp_path: Path) -> None:
     # The launcher is GoalAnchor owned and points at the gate.
     launcher = (package / "scripts" / "goalanchor-hook.py").read_text(encoding="utf-8")
     assert "goalanchor._minimax_code.hook" in launcher
-    assert "host" not in launcher
+    # The launcher does not run anything but the gate.
+    assert "subprocess" not in launcher
+    assert "os.system" not in launcher
 
 
 def test_the_package_hooks_file_declares_a_different_event_than_the_gate(tmp_path: Path) -> None:
@@ -459,6 +748,73 @@ def test_the_skill_is_installed_into_the_agent_skill_root_and_the_package(tmp_pa
 # --------------------------------------------------------------------------
 
 
+def test_the_report_lists_the_stores_the_gate_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate reads every store among its anchors, not one fixed path.
+
+    The report has to name the same files the gate reads, otherwise a user
+    cannot tell which store a grant has to be issued into.
+    """
+
+    data_dir = tmp_path / "minimax"
+    # The gate resolves the project store from its working directory, so the
+    # test runs in a temporary one.
+    monkeypatch.chdir(tmp_path)
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+
+    store = paths.grants_path(tmp_path)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert str(store) in report["grant_stores_read"]
+    # Only stores that exist are listed: a store that does not exist cannot
+    # hold a grant, and the gate never creates one.
+    assert all(Path(path).is_file() for path in report["grant_stores_read"])
+
+
+def test_verify_reports_the_installed_enforcement_mode(tmp_path: Path) -> None:
+    """The host never reports the mode, so verify has to read it back.
+
+    A user who switched the gate from audit to enforce needs to see that the
+    switch took effect instead of trusting the installer.
+    """
+
+    data_dir = tmp_path / "minimax"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert report["enforcement"] == "audit"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE, enforcement="enforce")
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert report["enforcement"] == "enforce"
+
+
+def test_the_mcp_entry_names_the_host_it_serves(tmp_path: Path) -> None:
+    """The MCP server writes its grants into one host's store.
+
+    Without the host in the environment it falls back to Antigravity, so a
+    grant issued from MiniMax Code lands in a store that no MiniMax gate
+    reads.
+    """
+
+    data_dir = tmp_path / "minimax"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+
+    # The plugin package carries the MCP declaration the host loads.
+    plugin_mcp = data_dir / "plugins" / "goalanchor" / "servers.mcp.json"
+    servers = json.loads(plugin_mcp.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers["goalanchor"]["env"]["GOALANCHOR_HOST"] == "minimax"
+
+    # The opt-in user scope entry carries it as well.
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE, with_user_mcp=True)
+    servers = json.loads((data_dir / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert servers["goalanchor"]["env"]["GOALANCHOR_HOST"] == "minimax"
+
+
 def test_install_is_idempotent(tmp_path: Path) -> None:
     first = _install(tmp_path)
     second = _install(tmp_path)
@@ -467,6 +823,126 @@ def test_install_is_idempotent(tmp_path: Path) -> None:
     assert len(document["hooks"]["PreToolUse"]) == 1
     assert first["written"] == second["written"]
     assert not list((tmp_path / "minimax" / "plugins").glob(".goalanchor.staging"))
+
+
+def test_install_refuses_a_second_gate_registration(tmp_path: Path) -> None:
+    """The host runs the handlers of both scope files for one event.
+
+    A gate registered in the user file and in the project file would consume
+    the one-time grant in one handler and deny the operation in the other,
+    so the installer refuses the second registration.
+    """
+
+    data_dir = tmp_path / "minimax"
+    project = tmp_path / "project"
+    project.mkdir()
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+
+    with pytest.raises(ValueError, match="already registered"):
+        install.install(
+            scope="project",
+            project_root=project,
+            data_dir=data_dir,
+            skill_source=SOURCE,
+        )
+
+    # A dry run reports the duplicate instead of failing.
+    plan = install.install(
+        scope="project",
+        project_root=project,
+        data_dir=data_dir,
+        skill_source=SOURCE,
+        dry_run=True,
+    )
+    assert any("already registered" in warning for warning in plan["warnings"])
+
+    # The project scope holds no gate, so nothing was written there.
+    project_hooks = project / ".minimax" / "hooks.json"
+    assert not project_hooks.exists()
+
+
+def test_verify_reports_a_gate_registered_in_both_scopes(tmp_path: Path) -> None:
+    data_dir = tmp_path / "minimax"
+    project = tmp_path / "project"
+    project.mkdir()
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+    # A project hook file that a collaborator committed registers the gate as
+    # well; the report has to name it.
+    project_hooks = project / ".minimax" / "hooks.json"
+    project_hooks.parent.mkdir(parents=True)
+    project_hooks.write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "name": "goalanchor-gate",
+                                    "command": "echo hi",
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = install.verify(scope="user", data_dir=data_dir, project_root=project)
+
+    assert report["gate_duplicate"] is True
+    assert report["gate_duplicate_file"] == str(project_hooks)
+    assert report["ok"] is False
+
+
+def test_verify_reports_a_stale_gate_matcher(tmp_path: Path) -> None:
+    """An installation that predates the current gate keeps its old matcher.
+
+    The host would then route no MCP tool call to the gate at all, so the
+    drift has to be visible.
+    """
+
+    data_dir = tmp_path / "minimax"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert report["gate_matcher"] is None
+    assert report["gate_matcher_stale"] is False
+    assert report["ok"] is True
+
+    hooks_file = data_dir / "hooks.json"
+    document = json.loads(hooks_file.read_text(encoding="utf-8"))
+    document["hooks"]["PreToolUse"][0]["matcher"] = "bash|edit|memory|todowrite|write"
+    hooks_file.write_text(json.dumps(document), encoding="utf-8")
+
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert report["gate_matcher"] == "bash|edit|memory|todowrite|write"
+    assert report["gate_matcher_stale"] is True
+    assert report["ok"] is False
+
+
+def test_the_user_scope_gate_does_not_run_on_the_checkout_virtualenv(
+    tmp_path: Path,
+) -> None:
+    """The checkout the gate was installed from can be moved or deleted.
+
+    A launcher that cannot start makes the host let every mutating tool call
+    through, so the user scope runs on the interpreter that is installing
+    GoalAnchor right now.
+    """
+
+    plan = install.install(
+        scope="user",
+        data_dir=tmp_path / "minimax",
+        skill_source=SOURCE,
+    )
+
+    assert plan["python"] == sys.executable
 
 
 def test_install_dry_run_writes_nothing(tmp_path: Path) -> None:

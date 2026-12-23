@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .._grants import HOST_ENV
+
 SERVER_NAME = "goalanchor"
 SERVER_ARGS: tuple[str, ...] = ("-m", "goalanchor.mcp_server")
 
@@ -81,13 +83,20 @@ def register_mcp_json(
     path: Path,
     *,
     python: str = "python",
+    host: str | None = None,
     backup: bool = True,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Register the GoalAnchor MCP server in one ``mcp.json`` file."""
+    """Register the GoalAnchor MCP server in one ``mcp.json`` file.
+
+    *host* names the host the server serves.  The MCP server writes its
+    grants into that host's store, so it has to be told which one it is: a
+    grant issued for one host is never consumed by another.
+    """
 
     current = load_json(path)
-    merged = merge_servers(current, {SERVER_NAME: server_entry(python=python)})
+    env = {HOST_ENV: host} if host else None
+    merged = merge_servers(current, {SERVER_NAME: server_entry(python=python, env=env)})
     servers = merged["mcpServers"]
     changed = merged != current
     if changed and not dry_run:

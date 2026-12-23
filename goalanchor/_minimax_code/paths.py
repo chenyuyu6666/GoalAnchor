@@ -157,7 +157,42 @@ def home_grants_path(home: str | Path | None = None) -> Path:
     return host_store_path(GRANT_HOST, project_root=base)
 
 
+def candidate_grant_stores(project_root: str | Path | None = None) -> list[Path]:
+    """Return the grant stores the gate may read, most specific first.
+
+    The grant is written by the MCP server, whose working directory the gate
+    cannot see.  Two anchors are plausible and cheap to check: the project
+    the session runs in and the user's home directory - MiniMax Code
+    launches a stdio MCP server with the home directory as its working
+    directory.
+
+    Only stores that already exist are returned.  The gate never creates one:
+    the MCP server that issues the grants creates the store, and a store that
+    does not exist cannot hold a grant.
+    """
+
+    candidates = (grants_path(project_root), home_grants_path())
+    stores: list[Path] = []
+    for candidate in candidates:
+        if candidate not in stores and candidate.is_file():
+            stores.append(candidate)
+    return stores
+
+
 def audit_path(project_root: str | Path | None = None) -> Path:
     """Return the audit log this host's gate appends to."""
 
     return goalanchor_dir(project_root) / "audit.jsonl"
+
+
+def claims_path(project_root: str | Path | None = None) -> Path:
+    """Return the file that records which tool call consumed which grant.
+
+    The host runs the handlers of the user-scope and the project-scope hook
+    file for one event together, so the same tool call reaches the gate
+    twice.  The first handler consumes the one-time grant, and the second
+    one finds none left; the claim tells the second handler that the call
+    has already been authorised.
+    """
+
+    return goalanchor_dir(project_root) / "claims.jsonl"

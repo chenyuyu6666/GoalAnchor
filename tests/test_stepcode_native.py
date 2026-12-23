@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -45,10 +48,45 @@ def test_extension_source_carries_the_guard_module_and_the_exemption() -> None:
     assert guard_cli.__name__.rsplit(".", 1)[-1] == "guard_cli"
     assert "goalanchor._stepcode.guard_cli" in source
     assert "--enforcement" in source
-    assert f"const ENFORCEMENT = {'enforce'!r}" in source
+    assert f"const ENFORCEMENT = {json.dumps('enforce')}" in source
     # The store is resolved at runtime, so one installation serves every
     # project instead of freezing the install-time one.
-    assert "const STORE = None;" in source
+    assert "const STORE = null;" in source
+
+
+def test_the_rendered_extension_is_valid_javascript_without_a_pinned_store(
+    tmp_path: Path,
+) -> None:
+    """The template renders JSON literals.
+
+    A Python ``repr`` would emit ``None`` for the unpinned store, which is
+    not a JavaScript literal, so the whole extension would fail to parse and
+    every tool call would break.
+    """
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node required for the StepCode extension tests")
+    extension = tmp_path / "goalanchor-guard.mjs"
+    extension.write_text(
+        render_extension(python=sys.executable, store_path=None, enforcement="audit"),
+        encoding="utf-8",
+    )
+
+    source = extension.read_text(encoding="utf-8")
+    assert "const STORE = null;" in source
+    assert "None" not in source
+
+    completed = subprocess.run(
+        [node, "--check", str(extension)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=120,
+        encoding="utf-8",
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_the_grant_issuer_is_never_gated() -> None:
@@ -146,6 +184,213 @@ def test_guard_cli_fails_closed_when_the_store_cannot_be_read(tmp_path: Path) ->
     )
 
     assert code != guard_cli.EXIT_ALLOWED
+
+
+def test_a_grant_is_found_whatever_spelling_of_the_tool_the_record_used(
+    tmp_path: Path,
+) -> None:
+    """The record names the tool, the host names the tool it runs.
+
+    A record written for another host may spell the name differently -
+    ``Bash`` against ``bash``.  Both name the same operation, so the grant
+    has to be found: a grant that cannot be found is a grant that can never
+    be used, and the operation would be denied for good.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "session-1", "model-1", [{"tool": "Bash", "input": {"command": "ls"}}])
+
+    allowed = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert allowed == guard_cli.EXIT_ALLOWED
+
+
+def test_a_grant_is_found_although_the_host_spelled_a_number_differently(
+    tmp_path: Path,
+) -> None:
+    """One number has two spellings, and the host only keeps one of them.
+
+    The grant issuer hashes the input as Python parsed it from the record,
+    so a record that wrote ``30.0`` hashes differently from the ``30`` the
+    host reports.  The two name the same operation.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    issue(
+        store,
+        "session-1",
+        "model-1",
+        [{"tool": "bash", "input": {"command": "ls", "timeout": 30.0}}],
+    )
+
+    allowed = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls", "timeout": 30}),
+        ]
+    )
+    denied = guard_cli.main(
+        [
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls", "timeout": 31}),
+        ]
+    )
+
+    assert allowed == guard_cli.EXIT_ALLOWED
+    assert denied == guard_cli.EXIT_DENIED
+
+
+def test_a_broken_store_does_not_hide_a_good_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate reads several stores because it cannot see which one the
+    MCP server wrote to.  One unreadable file must not end the search."""
+
+    from goalanchor import _grants
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    project = tmp_path / "project"
+    store_dir = project / ".goalanchor" / "stepcode"
+    store_dir.mkdir(parents=True)
+    (store_dir / "grants.sqlite3").write_text("this is not a sqlite file", encoding="utf-8")
+    store = _grants.host_store_path("stepcode", project_root=home)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    monkeypatch.chdir(project)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+
+
+def test_audit_mode_survives_a_broken_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit mode observes; it never blocks, not even on a broken store."""
+
+    from goalanchor import _grants
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    project = tmp_path / "project"
+    store_dir = project / ".goalanchor" / "stepcode"
+    store_dir.mkdir(parents=True)
+    (store_dir / "grants.sqlite3").write_text("this is not a sqlite file", encoding="utf-8")
+    store = _grants.host_store_path("stepcode", project_root=home)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    monkeypatch.chdir(project)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--enforcement",
+            "audit",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+
+
+def test_the_gate_reads_a_large_payload_over_stdin(tmp_path: Path) -> None:
+    """A command line holds 32767 characters on Windows.
+
+    One legal operation may be 32 KiB, so the payload cannot travel on the
+    command line: the helper has to read it from stdin.
+    """
+
+    store = tmp_path / "grants.sqlite3"
+    payload = {"command": "echo " + "a" * 40000}
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": payload}])
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "goalanchor._stepcode.guard_cli",
+            "consume",
+            "--store",
+            str(store),
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-stdin",
+        ],
+        cwd=ROOT,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_the_extension_does_not_put_the_payload_on_the_command_line() -> None:
+    """A payload on the command line breaks on the operations preflight accepts."""
+
+    source = render_extension(python="C:/python.exe", enforcement="enforce")
+
+    assert "--input-stdin" in source
+    assert "--input-json" not in source
 
 
 def test_guard_cli_runs_as_a_module(tmp_path: Path) -> None:
@@ -250,6 +495,188 @@ def test_the_store_is_resolved_from_the_working_directory(
     assert guard_cli.resolve_store() == project / ".goalanchor" / "stepcode" / "grants.sqlite3"
 
 
+def test_the_guard_finds_a_grant_the_mcp_server_wrote_in_the_home_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host may start the MCP server in the home directory.
+
+    The grant is written there, so the gate has to look there as well.
+    """
+
+    from goalanchor import _grants
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    store = _grants.host_store_path("stepcode", project_root=home)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+    # The guard runs somewhere else, so only the home store holds the grant.
+    monkeypatch.chdir(tmp_path)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            json.dumps({"command": "ls"}),
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+
+
+def test_audit_mode_allows_a_tool_call_when_no_store_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit mode observes; it never blocks.
+
+    Without a store nothing was ever issued for this host, so the gate has
+    nothing to report either - but the tool call still has to go through.
+    """
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--enforcement",
+            "audit",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            "{}",
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+    # The gate resolves the store from its own working directory.
+    store = guard_cli.resolve_store()
+    assert not store.exists()
+    record = json.loads(guard_cli.audit_path(store).read_text(encoding="utf-8").splitlines()[-1])
+    assert record["decision"] == "allow"
+    assert record["enforcement"] == "audit"
+    assert "no one-time grant covers" in record["reason"]
+
+
+def test_the_guard_does_not_create_a_grant_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store belongs to the MCP server that issues the grants."""
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            "{}",
+        ]
+    )
+
+    assert code == guard_cli.EXIT_DENIED
+    # The audit trail is written, but no grant store is created.
+    from goalanchor import _grants
+
+    assert not _grants.host_store_path("stepcode", project_root=tmp_path).exists()
+    assert not _grants.host_store_path("stepcode", project_root=home).exists()
+
+
+def test_the_extension_behaviour_suite(tmp_path: Path) -> None:
+    """The extension is JavaScript generated from a Python template.
+
+    The python side carries its own copy of the classification rules, so the
+    rendered extension is the only place where the two can drift apart: the
+    node suite drives the real extension, including the exemption that keeps
+    the grant issuer reachable.
+    """
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node required for the StepCode extension tests")
+    store = tmp_path / "grants.sqlite3"
+    issue(
+        store,
+        "session-1",
+        "model-1",
+        [
+            {"tool": "bash", "input": {"command": "ls"}},
+            # The record may name the tool the way another host spells it.
+            {"tool": "Bash", "input": {"command": "echo casing"}},
+            # The record may spell a number as a float.
+            {"tool": "bash", "input": {"command": "echo float", "timeout": 30.0}},
+        ],
+    )
+    extension = tmp_path / "goalanchor-guard.mjs"
+    extension.write_text(
+        render_extension(python=sys.executable, store_path=str(store), enforcement="enforce"),
+        encoding="utf-8",
+    )
+
+    completed = subprocess.run(
+        [node, "--test", "tests/js/test_stepcode_extension.cjs"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=120,
+        encoding="utf-8",
+        env={**os.environ, "GOALANCHOR_TEST_EXTENSION": str(extension)},
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_the_report_lists_the_stores_the_gate_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard reads every store among its anchors, not one fixed path.
+
+    The report has to name the same files the guard reads, otherwise a user
+    cannot tell which store a grant has to be issued into.
+    """
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    # The guard resolves the store from its working directory.
+    monkeypatch.chdir(tmp_path)
+
+    install(scope="user", home=home, skill_source=SOURCE)
+
+    store = paths.grants_path()
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+
+    report = install(scope="user", home=home, skill_source=SOURCE)
+    assert str(store) in report["grant_stores_read"]
+    # Only stores that exist are listed: a store that does not exist cannot
+    # hold a grant, and the guard never creates one.
+    assert all(Path(path).is_file() for path in report["grant_stores_read"])
+
+
 def test_review_profiles_carry_the_role_contract() -> None:
     profiles = render_profiles()
 
@@ -280,6 +707,24 @@ def test_plugin_manifest_declares_the_skill_directory() -> None:
     # namespaced and would duplicate it.
     assert "mcpServers" not in manifest
 
+
+def test_the_mcp_entry_names_the_host(tmp_path: Path) -> None:
+    """The MCP server issues the grants, and it has to know the host.
+
+    Every host keeps its own grant store.  A server that does not know its
+    host issues the grants into another host's store, and the gate of this
+    host never reads them: every operation would be denied although it was
+    approved.
+    """
+
+    home = tmp_path / "home"
+
+    install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
+
+    config = paths.config_root(home) / "config.toml"
+    document = tomllib.loads(config.read_text(encoding="utf-8"))
+    entry = document["mcp_servers"]["goalanchor"]
+    assert entry["env"]["GOALANCHOR_HOST"] == "stepcode"
 
 def test_install_writes_the_native_assets_and_is_idempotent(tmp_path: Path) -> None:
     home = tmp_path / "home"
@@ -316,7 +761,7 @@ def test_install_writes_the_enforcement_mode_and_can_switch_it(tmp_path: Path) -
     extension = paths.extension_path(home)
 
     install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
-    assert f"const ENFORCEMENT = {'audit'!r}" in extension.read_text(encoding="utf-8")
+    assert f"const ENFORCEMENT = {json.dumps('audit')}" in extension.read_text(encoding="utf-8")
     assert verify(scope="user", home=home)["enforcement"] == "audit"
 
     install(
@@ -326,7 +771,7 @@ def test_install_writes_the_enforcement_mode_and_can_switch_it(tmp_path: Path) -
         python=sys.executable,
         enforcement="enforce",
     )
-    assert f"const ENFORCEMENT = {'enforce'!r}" in extension.read_text(encoding="utf-8")
+    assert f"const ENFORCEMENT = {json.dumps('enforce')}" in extension.read_text(encoding="utf-8")
     assert verify(scope="user", home=home)["enforcement"] == "enforce"
 
 
@@ -341,7 +786,7 @@ def test_install_does_not_pin_the_install_time_project(tmp_path: Path) -> None:
     install(scope="user", home=home, project_root=project, skill_source=SOURCE)
 
     source = paths.extension_path(home).read_text(encoding="utf-8")
-    assert "const STORE = None;" in source
+    assert "const STORE = null;" in source
     assert str(project / ".goalanchor") not in source
 
 

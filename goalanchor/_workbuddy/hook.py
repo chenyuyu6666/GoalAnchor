@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from .._grants import consume as _consume
-from .paths import MARKER, ROOT_ENV, audit_path, grants_path, project_root
+from .._grants import peek as _peek
+from .paths import MARKER, ROOT_ENV, audit_path, candidate_grant_stores, project_root
 
 #: Tools that change the workspace.  WorkBuddy ships the same set as its own
 #: dangerous-tool list (``Bash``, ``PowerShell``, ``Write``, ``Edit``,
@@ -92,6 +93,61 @@ _READ_ONLY_MCP_PREFIXES = (
     "web_",
 )
 
+#: MCP tool names that are read-only on their own.
+_READ_ONLY_MCP_NAMES = frozenset({"stats", "capabilities"})
+
+#: Verbs that change something.  A prefixed name that contains one of them
+#: anywhere is a mutation: "search_replace" and "list_files_and_remove" read
+#: like a read, and both write.
+_MUTATING_VERBS = frozenset(
+    {
+        "add",
+        "apply",
+        "commit",
+        "create",
+        "delete",
+        "destroy",
+        "drop",
+        "edit",
+        "execute",
+        "install",
+        "insert",
+        "kill",
+        "merge",
+        "move",
+        "mutate",
+        "patch",
+        "post",
+        "push",
+        "put",
+        "remove",
+        "rename",
+        "replace",
+        "reset",
+        "rm",
+        "run",
+        "send",
+        "set",
+        "sync",
+        "truncate",
+        "update",
+        "upload",
+        "write",
+    }
+)
+
+
+def _is_read_only_mcp_tool(name: str) -> bool:
+    """Return whether an MCP tool name reads only."""
+
+    if name in _READ_ONLY_MCP_NAMES:
+        return True
+    for prefix in _READ_ONLY_MCP_PREFIXES:
+        if name.startswith(prefix):
+            remainder = name[len(prefix) :].lstrip("_")
+            return not any(token in _MUTATING_VERBS for token in remainder.split("_"))
+    return False
+
 #: The wildcard the shared grant store understands for an unbound value.
 WILDCARD = "*"
 
@@ -144,8 +200,11 @@ def model_name(event: Mapping[str, Any]) -> str:
     """Return the model the grant store binds to.
 
     WorkBuddy does not report the model in the hook event, so the binding is
-    taken from the event when a host provides it, from ``GOALANCHOR_WORKBUDDY_MODEL``
-    when the launcher pins it, and otherwise left unbound.
+    taken from the event when a host provides it and from
+    ``GOALANCHOR_WORKBUDDY_MODEL`` when the user sets it by hand.  Without
+    one the binding stays unbound, and the gate then accepts a grant
+    whatever model it is bound to - a gate must not reject a grant because
+    of a binding it cannot see.
     """
 
     for key in ("model", "model_name", "modelName"):
@@ -191,7 +250,7 @@ def classify_tool(tool: str) -> str:
         server, name = mcp_parts(tool)
         if server in TRUSTED_MCP_SERVERS:
             return "read_only"
-        if name.startswith(_READ_ONLY_MCP_PREFIXES):
+        if _is_read_only_mcp_tool(name):
             return "read_only"
         return "mutating"
     return "unknown"
@@ -254,28 +313,58 @@ def _audit(
         pass
 
 
-def _binding_candidates(event: Mapping[str, Any]) -> list[tuple[str, str]]:
+def _binding_candidates(event: Mapping[str, Any]) -> list[tuple[str, str | None]]:
     """Return the ``(conversation_id, model)`` pairs to try, most specific first.
 
     The shared grant store matches a grant when either side is the wildcard.
     A grant issued without a binding is therefore usable from any session,
     while a grant bound to a session or a model is only usable with that
     exact binding.
+
+    A model of ``None`` means the host did not report one: the gate cannot
+    see that binding, so it must not reject a grant because of it.  WorkBuddy
+    reports no model, and a grant the agent bound to its own model would
+    otherwise never be consumable.
     """
 
     session = session_id(event)
     model = model_name(event)
     conversations = [session] if session else []
     conversations.append(WILDCARD)
-    models = [model] if model else []
+    models: list[str | None] = [model] if model else [None]
     models.append(WILDCARD)
-    pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, str | None]] = []
     for conversation in conversations:
         for bound_model in models:
             pair = (conversation, bound_model)
             if pair not in pairs:
                 pairs.append(pair)
     return pairs
+
+
+def peek_grant(
+    event: Mapping[str, Any],
+    *,
+    tool: str,
+    tool_input: Mapping[str, Any],
+    root: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Return a grant that would cover this operation, without consuming it.
+
+    Audit mode exists to tell a covered operation from an uncovered one, so
+    it has to look the grant up - without consuming it, because the
+    operation it covers has not run yet.
+    """
+
+    for store in candidate_grant_stores(root):
+        for conversation, bound_model in _binding_candidates(event):
+            try:
+                grant = _peek(store, conversation, bound_model, tool, tool_input)
+            except Exception:
+                continue
+            if grant is not None:
+                return grant
+    return None
 
 
 def consume_grant(
@@ -285,13 +374,19 @@ def consume_grant(
     tool_input: Mapping[str, Any],
     root: str | Path | None = None,
 ) -> dict[str, Any] | None:
-    """Consume one grant for this exact operation, or return ``None``."""
+    """Consume one grant for this exact operation, or return ``None``.
 
-    store = grants_path(root)
-    for conversation, bound_model in _binding_candidates(event):
-        grant = _consume(store, conversation, bound_model, tool, tool_input)
-        if grant is not None:
-            return grant
+    The gate reads every store the MCP server could have written to: the
+    project of the session, the working directory of the host process and the
+    user's home directory.  A grant is bound to the session and to the exact
+    operation, so reading a second store cannot widen what is authorised.
+    """
+
+    for store in candidate_grant_stores(root):
+        for conversation, bound_model in _binding_candidates(event):
+            grant = _consume(store, conversation, bound_model, tool, tool_input)
+            if grant is not None:
+                return grant
     return None
 
 
@@ -314,7 +409,13 @@ def decide_pre_tool_use(
     if enforcement == "off":
         return _allow("GoalAnchor gate is off; the tool call is not gated.")
     if enforcement == "audit":
-        reason = "GoalAnchor audit mode: mutating tool allowed without a grant"
+        covered = peek_grant(event, tool=tool, tool_input=tool_input, root=root)
+        reason = (
+            "GoalAnchor audit mode: a one-time grant covers this operation, "
+            "which was not consumed"
+            if covered is not None
+            else "GoalAnchor audit mode: no one-time grant covers this operation"
+        )
         _audit(event, root, tool=tool, decision="allow", reason=reason)
         return _allow(reason)
     grant = consume_grant(event, tool=tool, tool_input=tool_input, root=root)

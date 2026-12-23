@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -55,8 +56,38 @@ def _parser() -> argparse.ArgumentParser:
     consume_parser.add_argument("--session", default="")
     consume_parser.add_argument("--model", default="")
     consume_parser.add_argument("--tool", required=True)
-    consume_parser.add_argument("--input-json", default="{}")
+    consume_parser.add_argument(
+        "--input-json",
+        default="{}",
+        help="the operation input as JSON; kept for callers that cannot pipe it",
+    )
+    consume_parser.add_argument(
+        "--input-stdin",
+        action="store_true",
+        help="read the operation input from stdin; a command line is too short for it",
+    )
     return parser
+
+
+def _read_payload(args: argparse.Namespace) -> dict[str, Any]:
+    """Return the operation input the host reported.
+
+    The input normally arrives over stdin: a command line is limited to
+    32767 characters on Windows and one legal operation may be up to 32 KiB,
+    so the payload would not fit on the command line.
+    """
+
+    if getattr(args, "input_stdin", False):
+        stream = getattr(sys.stdin, "buffer", None)
+        raw = stream.read() if stream is not None else b""
+        text = raw.decode("utf-8", "replace")
+    else:
+        text = args.input_json or "{}"
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def resolve_store(store: str | None = None) -> Path:
@@ -75,6 +106,27 @@ def resolve_store(store: str | None = None) -> Path:
     return host_store_path(HOST)
 
 
+def resolve_stores(store: str | None = None) -> list[Path]:
+    """Return the grant stores the gate may read, most specific first.
+
+    The grant is written by the MCP server, whose working directory the gate
+    cannot see.  Two anchors are plausible and cheap to check: the working
+    directory of the host process - where the MCP server starts unless its
+    entry names another directory - and the user's home directory.
+
+    Only stores that already exist are returned.  The gate never creates one:
+    the MCP server that issues the grants creates the store, and a store that
+    does not exist cannot hold a grant.
+    """
+
+    if store:
+        # An explicitly pinned store is used whether or not it exists yet.
+        return [Path(store).expanduser()]
+    from .paths import candidate_grant_stores
+
+    return candidate_grant_stores()
+
+
 def audit_path(store: Path) -> Path:
     """Return the audit file the gate appends its decisions to."""
 
@@ -85,7 +137,7 @@ def _audit(
     store: Path,
     *,
     session: str,
-    model: str,
+    model: str | None,
     tool: str,
     decision: str,
     reason: str,
@@ -97,7 +149,7 @@ def _audit(
         "ts": time.time(),
         "host": HOST,
         "session_id": session,
-        "model": model,
+        "model": model or None,
         "tool": tool,
         "decision": decision,
         "reason": reason,
@@ -123,14 +175,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command != "consume":  # pragma: no cover - argparse rejects others
         return EXIT_ERROR
-    try:
-        payload = json.loads(args.input_json or "{}")
-    except (TypeError, ValueError):
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = _read_payload(args)
     session = (args.session or "").strip() or "*"
-    model = (args.model or "").strip() or "*"
+    # ``None`` means the host did not report a model: the gate must not
+    # reject a grant because of a binding it cannot see.
+    model = (args.model or "").strip() or None
     enforcement = args.enforcement or "enforce"
 
     if enforcement == "off":
@@ -142,18 +191,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"GoalAnchor: the grant store could not be resolved ({exc}); blocking the tool call")
         return EXIT_ERROR
 
+    stores = resolve_stores(args.store)
+
     if enforcement == "audit":
-        try:
-            grant = peek(store, session, model, args.tool, payload)
-        except Exception as exc:
-            print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-            return EXIT_ERROR
-        reason = (
-            "GoalAnchor audit mode: a one-time grant covers this operation, "
-            "which was not consumed"
-            if grant is not None
-            else f"GoalAnchor audit mode: {_deny_reason(args.tool)}"
-        )
+        # Audit mode never blocks: it records what the gate would have done.
+        covered = None
+        failures: list[str] = []
+        for candidate in stores:
+            try:
+                covered = peek(candidate, session, model, args.tool, payload)
+            except Exception as exc:
+                # One unreadable store must not hide the other stores.
+                failures.append(f"{candidate}: {exc}")
+                continue
+            if covered is not None:
+                break
+            if covered is not None:
+                break
+        if covered is not None:
+            reason = (
+                "GoalAnchor audit mode: a one-time grant covers this operation, "
+                "which was not consumed"
+            )
+        elif failures:
+            reason = (
+                f"GoalAnchor audit mode: the grant store could not be read ({failures[0]}); "
+                "no grant could be checked for this operation"
+            )
+        else:
+            reason = f"GoalAnchor audit mode: {_deny_reason(args.tool)}"
         _audit(
             store,
             session=session,
@@ -165,12 +231,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_ALLOWED
 
-    try:
-        grant = consume(store, session, model, args.tool, payload)
-    except Exception as exc:  # fail closed: a broken store must not allow a tool
-        print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-        return EXIT_ERROR
-    if grant is None:
+    if not stores:
+        # No store holds a grant: nothing was ever issued for this host.
         reason = _deny_reason(args.tool)
         _audit(
             store,
@@ -183,6 +245,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(reason)
         return EXIT_DENIED
+
+    grant = None
+    failures = []
+    for candidate in stores:
+        try:
+            grant = consume(candidate, session, model, args.tool, payload)
+        except Exception as exc:  # one unreadable store must not hide the others
+            failures.append(f"{candidate}: {exc}")
+            continue
+        if grant is not None:
+            break
+        if grant is not None:
+            break
+    if grant is None:
+        reason = _deny_reason(args.tool)
+        if failures:
+            reason = (
+                f"GoalAnchor: the grant store could not be read ({failures[0]}); "
+                "no one-time grant could be checked for this operation, "
+                "so the tool call is blocked"
+            )
+        _audit(
+            store,
+            session=session,
+            model=model,
+            tool=args.tool,
+            decision="deny",
+            reason=reason,
+            enforcement=enforcement,
+        )
+        print(reason)
+        return EXIT_ERROR if failures else EXIT_DENIED
     _audit(
         store,
         session=session,

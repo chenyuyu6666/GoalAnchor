@@ -17,12 +17,60 @@ from typing import Any
 
 import pytest
 
-from goalanchor import _grants
+from goalanchor import _grants, mcp_server
 from goalanchor._workbuddy import cli, hook, install, paths, plugin
 
 CONFIG_DIR_NAME = paths.CONFIG_DIR_NAME
 SKILL_ID = "goalanchor"
 HOST_NAME = "workbuddy"
+
+#: A complete preflight record with one exact operation the gate can consume.
+PREFLIGHT_RECORD = {
+    "contract": {
+        "task_objective": "修复登录超时并交付",
+        "constraints": ["保留 API"],
+        "acceptance_criteria": ["登录回归通过"],
+        "current_blocking_uncertainty": None,
+        "stage": "PLAN",
+        "deliverables": ["修复与测试"],
+    },
+    "work_items": [{
+        "item_id": "W1", "issue": "登录超时", "input_evidence": ["E1"],
+        "action": "修改超时", "expected_decision_impact": "完成回归",
+        "exit_criterion": "登录回归通过", "expected_result": "登录成功",
+        "decision_link": "交付修复",
+        "assumptions": [], "assumptions_verified": False, "unverified_patch_refs": [],
+    }],
+    "structure_review": {},
+    "verify": {
+        "verification_object": "登录修复", "decision_significance": "决定是否交付",
+        "exit_criterion": "固定回归用例全部通过", "observable": True, "finite": True,
+    },
+    "execute": {
+        "plan_state": "VERIFY", "verify_passed": True, "constraints_acknowledged": True,
+        "change_scope": "登录超时", "recovery_path": "恢复原修改",
+    },
+    "operations": [{"tool": "Bash", "input": {"command": "echo ok"}}],
+}
+
+
+def _preflight(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call goalanchor_preflight through the MCP server and decode the answer."""
+
+    response = mcp_server.handle({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "goalanchor_preflight", "arguments": arguments},
+    })
+    assert response is not None
+    result = response["result"]
+    text = result["content"][0]["text"]
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = {"error": text}
+    return {"payload": payload, "is_error": result["isError"]}
 
 
 @pytest.fixture
@@ -32,6 +80,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     for name in (
         "CODEBUDDY_CONFIG_DIR",
         "WORKBUDDY_CONFIG_DIR",
+        "GOALANCHOR_HOST",
         "GOALANCHOR_WORKBUDDY_GRANTS",
         "GOALANCHOR_WORKBUDDY_ROOT",
         "GOALANCHOR_WORKBUDDY_MODEL",
@@ -190,6 +239,11 @@ def test_an_internal_error_fails_closed_for_a_mutation(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _home, project = workspace
+    # The gate only reads stores that exist, so the store has to be there for
+    # the read to fail in the first place.
+    store = _store(project)
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.touch()
 
     def boom(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("grant store is unreadable")
@@ -198,7 +252,7 @@ def test_an_internal_error_fails_closed_for_a_mutation(
     code, payload, raw = _run_hook(
         monkeypatch,
         capsys,
-        _event("Edit", {"file_path": "a.txt"}),
+        _event("Edit", {"file_path": "a.txt"}, cwd=str(project)),
         ["--enforcement", "enforce"],
     )
     assert code == 0
@@ -352,7 +406,6 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
         skill_source=None,
     )
     assert (plugin_dir / ".codebuddy-plugin" / "plugin.json").is_file()
-    assert (plugin_dir / "mcp.json").is_file()
     manifest = json.loads((plugin_dir / ".codebuddy-plugin" / "plugin.json").read_text("utf-8"))
     assert manifest["name"] == "goalanchor"
     # The package ships no hook declaration; settings.json owns the gate.
@@ -364,6 +417,32 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
     # outside the package, which a host plugin manager may remove.
     assert not (plugin_dir / "scripts" / plugin.hook_script_name()).exists()
     assert not (plugin_dir / "scripts" / plugin.mcp_script_name()).exists()
+    # And no MCP declaration: it would name the bare interpreter without the
+    # module argument (the server would never start) and pin the server to
+    # the package directory, where the gate does not look for the store.
+    assert not (plugin_dir / "mcp.json").exists()
+
+
+def test_the_report_lists_the_stores_the_gate_reads(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The gate reads every store among its anchors, not one fixed path.
+
+    The report has to name the same files the gate reads, otherwise a user
+    cannot tell which store a grant has to be issued into.
+    """
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+
+    store = paths.default_grants_path(project)
+    _grants.issue(store, "session-1", "model-1", [{"tool": "Bash", "input": {"command": "ls"}}])
+
+    report = install.verify(scope="user", project=project, home=home)
+    assert str(store) in report["grant_stores_read"]
+    # Only stores that exist are listed: a store that does not exist cannot
+    # hold a grant, and the gate never creates one.
+    assert all(Path(path).is_file() for path in report["grant_stores_read"])
 
 
 def test_install_rewrites_the_launcher_when_the_enforcement_mode_changes(
@@ -379,9 +458,15 @@ def test_install_rewrites_the_launcher_when_the_enforcement_mode_changes(
     install.install(scope="user", project=project, home=home, enforcement="audit")
     launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
     assert "--enforcement audit" in launcher.read_text(encoding="utf-8")
+    # The host never reports the mode, so ``verify`` has to read it back from
+    # the launcher the host actually runs.
+    report = install.verify(scope="user", project=project, home=home)
+    assert report["enforcement"] == "audit"
 
     install.install(scope="user", project=project, home=home, enforcement="enforce")
     assert "--enforcement enforce" in launcher.read_text(encoding="utf-8")
+    report = install.verify(scope="user", project=project, home=home)
+    assert report["enforcement"] == "enforce"
 
 
 def test_the_launcher_does_not_pin_the_install_time_project(
@@ -403,6 +488,33 @@ def test_the_launcher_does_not_pin_the_install_time_project(
     assert "GOALANCHOR_WORKBUDDY_ROOT" not in body
     assert "GOALANCHOR_WORKBUDDY_GRANTS" not in body
     assert str(paths.default_grants_path(project)) not in body
+
+
+def test_the_launcher_names_neither_the_install_time_project_nor_its_interpreter(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The launcher pins the enforcement mode and nothing else.
+
+    A launcher that names the install-time project puts that checkout on the
+    import path, so the gate may run whatever GoalAnchor package that
+    checkout carries - or fail to start when the checkout is gone.  An
+    interpreter inside the checkout fails the same way.
+    """
+
+    home, project = workspace
+    # The installer may well run from the virtual environment of the project
+    # it installs from.
+    inside = project / ".venv" / "Scripts" / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(inside))
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    body = (home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()).read_text(
+        encoding="utf-8"
+    )
+    assert str(project) not in body
+    assert str(inside) not in body
 
 
 def test_the_gate_reads_the_grant_store_of_the_project_the_session_runs_in(
@@ -432,6 +544,211 @@ def test_the_gate_reads_the_grant_store_of_the_project_the_session_runs_in(
     assert payload["hookSpecificOutput"]["permissionDecision"] == "allow"
 
 
+def test_a_grant_bound_to_a_model_is_consumable_when_the_host_reports_none(
+    workspace: tuple[Path, Path],
+) -> None:
+    """WorkBuddy does not report the model.
+
+    The gate must not reject a grant because of a binding it cannot see: an
+    agent that bound the grant to its own model would be denied for ever.
+    """
+
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "session-1",
+        "claude-sonnet-5-5",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+
+    assert result["allowed"] is True
+
+
+def test_a_grant_bound_to_another_session_is_not_consumable(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The session binding still holds when the model binding does not."""
+
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "another-session",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+
+    assert result["allowed"] is False
+
+
+def test_an_mcp_tool_that_chains_an_action_is_not_read_only(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The read-only verdict comes from the name, so the name has to be read
+    carefully: "search_replace" changes the workspace."""
+
+    _home, project = workspace
+    for name in (
+        "mcp__magpie__web_search",
+        "mcp__magpie__get_user_profile",
+        "mcp__magpie__get_file_contents",
+    ):
+        assert hook.classify_tool(name) == "read_only", name
+    for name in (
+        "mcp__magpie__search_replace",
+        "mcp__magpie__web_write",
+        "mcp__magpie__read_write",
+        "mcp__magpie__list_files_and_remove",
+        "mcp__magpie__search_and_replace",
+    ):
+        assert hook.classify_tool(name) == "mutating", name
+    result = hook.decide_pre_tool_use(
+        _event("mcp__magpie__search_and_replace", {"query": "x"}),
+        enforcement="enforce",
+        root=project,
+    )
+    assert result["allowed"] is False
+
+
+def test_the_issuer_and_the_gate_agree_on_a_pinned_grant_store(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An override that only the gate honours guarantees a mismatch."""
+
+    home, project = workspace
+    pinned = tmp_path / "pinned.sqlite3"
+    monkeypatch.setenv("GOALANCHOR_WORKBUDDY_GRANTS", str(pinned))
+
+    assert _grants.host_store_path(HOST_NAME) == pinned
+    assert paths.store_path(project) == pinned
+
+    _grants.issue(
+        pinned,
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+
+    assert result["allowed"] is True
+
+
+def test_audit_mode_tells_a_covered_operation_from_an_uncovered_one(
+    workspace: tuple[Path, Path],
+) -> None:
+    """Audit mode exists to answer exactly that question."""
+
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    covered = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="audit", root=project
+    )
+    uncovered = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo other"}), enforcement="audit", root=project
+    )
+
+    assert covered["allowed"] is True
+    assert uncovered["allowed"] is True
+    records = [
+        json.loads(line)
+        for line in (project / ".goalanchor" / HOST_NAME / "audit.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    reasons = [record["reason"] for record in records]
+    assert any("covers this operation" in reason for reason in reasons)
+    assert any("no one-time grant covers" in reason for reason in reasons)
+    # Audit mode observes the grant, it does not consume it.
+    assert (
+        hook.decide_pre_tool_use(
+            _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+        )["allowed"]
+        is True
+    )
+
+
+def test_an_upgraded_package_loses_the_launchers_it_no_longer_owns(
+    workspace: tuple[Path, Path],
+) -> None:
+    """A package written before the fix still carries the stale launcher."""
+
+    home, project = workspace
+    plugin_dir = paths.plugin_root("user", project=project, home=home)
+    stale = plugin_dir / "scripts" / plugin.hook_script_name()
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text("@echo off\nrem stale launcher\n", encoding="utf-8")
+
+    install.install(scope="user", project=project, home=home)
+
+    assert not stale.exists()
+    assert not (plugin_dir / "scripts").exists()
+
+
+def test_the_launcher_is_written_atomically_and_keeps_a_backup(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home, enforcement="audit")
+    launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    assert "--enforcement enforce" in launcher.read_text(encoding="utf-8")
+    assert launcher.with_name(launcher.name + ".bak").is_file()
+    assert not launcher.with_name(launcher.name + ".tmp").exists()
+
+
+def test_the_user_scope_launcher_does_not_depend_on_a_project(
+    workspace: tuple[Path, Path],
+) -> None:
+    """A project that is moved or deleted must not break the gate."""
+
+    home, project = workspace
+    venv = project / ".venv" / "Scripts" / "python.exe"
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    venv.write_text("", encoding="utf-8")
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    body = (home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()).read_text(
+        encoding="utf-8"
+    )
+    assert str(venv) not in body
+
+
+def test_uninstall_dry_run_does_not_claim_it_removed_anything(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+    launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
+
+    report = install.uninstall(scope="user", project=project, home=home, dry_run=True)
+
+    assert launcher.is_file()
+    assert report["hook_launcher"]["removed"] is False
+    assert report["hook_launcher"]["would_remove"] is True
+    assert report["plugin"]["removed"] is False
+    assert report["plugin"]["would_remove"] is True
+
+
 def test_verify_does_not_report_a_hook_file_that_is_never_written(
     workspace: tuple[Path, Path],
 ) -> None:
@@ -442,6 +759,67 @@ def test_verify_does_not_report_a_hook_file_that_is_never_written(
 
     assert "plugin_hooks" not in report
     assert "plugin_hooks_exists" not in report
+
+
+def test_the_gate_finds_a_grant_the_mcp_server_wrote_in_another_directory(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The grant is written where the MCP server was started.
+
+    The gate cannot see that directory, so it reads the store of the process
+    it runs in as well.  Without that, a host that starts the MCP server
+    somewhere else than the session would deny every mutating call.
+    """
+
+    _home, project = workspace
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    _grants.issue(
+        paths.default_grants_path(other),
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+    # The gate runs in `other`, the session runs in `project`.
+    monkeypatch.chdir(other)
+
+    _code, payload, _out = _run_hook(
+        monkeypatch,
+        capsys,
+        _event("Bash", {"command": "echo ok"}, cwd=str(project)),
+        ["--enforcement", "enforce"],
+    )
+
+    assert payload["allowed"] is True
+
+
+def test_the_gate_does_not_create_a_grant_store(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The store belongs to the MCP server that issues the grants.
+
+    A store that does not exist cannot hold a grant, so the gate has no
+    reason to create one - and creating it would litter the directories the
+    host happens to run in.
+    """
+
+    _home, project = workspace
+
+    _code, payload, _out = _run_hook(
+        monkeypatch,
+        capsys,
+        _event("Bash", {"command": "echo ok"}, cwd=str(project)),
+        ["--enforcement", "enforce"],
+    )
+
+    assert payload["allowed"] is False
+    assert not paths.default_grants_path(project).exists()
 
 
 # --------------------------------------------------------------------------
@@ -751,3 +1129,174 @@ def test_the_hook_module_can_be_started_as_a_process(
     payload = json.loads(result.stdout)
     assert payload["allowed"] is False
     assert result.stderr == ""
+
+
+# --------------------------------------------------------------------------
+# the host that starts the MCP server
+# --------------------------------------------------------------------------
+
+
+def test_the_installed_mcp_entry_names_the_host(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The MCP entry has to say which host starts the server.
+
+    The server writes into the grant store of the host that starts it.
+    Without the name it falls back to the default host, the grant lands in
+    a store this gate never reads, and every mutating call is denied.
+    """
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+
+    payload = json.loads(
+        (home / CONFIG_DIR_NAME / "mcp.json").read_text(encoding="utf-8")
+    )
+    env = payload["mcpServers"]["goalanchor"]["env"]
+
+    assert env["GOALANCHOR_HOST"] == HOST_NAME
+
+
+def test_the_mcp_server_defaults_to_the_host_of_its_entry(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent names no host; the entry of the server names one.
+
+    Without that the grant would be issued into the store of another host
+    and the gate would deny the operation it was written for.
+    """
+
+    _home, project = workspace
+    store = paths.default_grants_path(project)
+    monkeypatch.setenv("GOALANCHOR_WORKBUDDY_GRANTS", str(store))
+    monkeypatch.setenv("GOALANCHOR_HOST", HOST_NAME)
+
+    answer = _preflight({"conversation_id": "session-1", "record": PREFLIGHT_RECORD})
+
+    assert answer["is_error"] is False
+    assert answer["payload"]["passed"] is True
+    assert answer["payload"]["host"] == HOST_NAME
+    assert store.is_file()
+    assert hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )["allowed"] is True
+
+
+def test_the_mcp_server_falls_back_to_the_default_host(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing names a host: the default one is used."""
+
+    _home, project = workspace
+    monkeypatch.setenv("GOALANCHOR_ANTIGRAVITY_GRANTS", str(tmp_path / "grants.db"))
+    monkeypatch.delenv("GOALANCHOR_HOST", raising=False)
+
+    answer = _preflight({"conversation_id": "session-1", "record": PREFLIGHT_RECORD})
+
+    assert answer["is_error"] is False
+    assert answer["payload"]["host"] == "antigravity"
+    assert (tmp_path / "grants.db").is_file()
+
+
+def test_an_explicit_host_wins_over_the_environment(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caller that names a host is never overruled by the environment."""
+
+    _home, project = workspace
+    monkeypatch.setenv("GOALANCHOR_ANTIGRAVITY_GRANTS", str(tmp_path / "grants.db"))
+    monkeypatch.setenv("GOALANCHOR_HOST", HOST_NAME)
+
+    answer = _preflight({
+        "conversation_id": "session-1",
+        "host": "antigravity",
+        "record": PREFLIGHT_RECORD,
+    })
+
+    assert answer["is_error"] is False
+    assert answer["payload"]["host"] == "antigravity"
+
+
+def test_an_unknown_host_is_refused(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host that has no grant store cannot receive a grant."""
+
+    _home, project = workspace
+    monkeypatch.setenv("GOALANCHOR_HOST", "not-a-host")
+
+    answer = _preflight({"conversation_id": "session-1", "record": PREFLIGHT_RECORD})
+
+    assert answer["is_error"] is True
+    assert "unknown grant host" in answer["payload"]["error"]
+
+
+# --------------------------------------------------------------------------
+# a gate never creates a store
+# --------------------------------------------------------------------------
+
+
+def test_reading_a_missing_grant_store_does_not_create_it(tmp_path: Path) -> None:
+    """A store that does not exist cannot hold a grant.
+
+    Creating one would litter every directory the host happens to run in:
+    the gate would leave a database behind in the working directory of a
+    process it only wanted to read.
+    """
+
+    store = tmp_path / "missing" / "grants.sqlite3"
+
+    assert _grants.peek(store, "session-1", "*", "Bash", {"command": "echo ok"}) is None
+    assert _grants.consume(store, "session-1", "*", "Bash", {"command": "echo ok"}) is None
+    assert _grants.cleanup(store) == 0
+
+    assert not store.exists()
+    assert not store.parent.exists()
+
+
+def test_the_gate_does_not_materialise_a_pinned_store(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pinned store the gate did not find stays absent."""
+
+    _home, project = workspace
+    pinned = tmp_path / "pinned" / "grants.sqlite3"
+    monkeypatch.setenv("GOALANCHOR_WORKBUDDY_GRANTS", str(pinned))
+
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="audit", root=project
+    )
+
+    assert result["allowed"] is True
+    assert not pinned.exists()
+    assert not pinned.parent.exists()
+
+
+def test_an_existing_grant_store_is_still_readable(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The read-only path sees the grants of a store that exists."""
+
+    _home, project = workspace
+    store = _store(project)
+    _grants.issue(
+        store,
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    peeked = _grants.peek(store, "session-1", "*", "Bash", {"command": "echo ok"})
+
+    assert peeked is not None
+    assert peeked["tool"] == "Bash"
+    assert _grants.consume(store, "session-1", "*", "Bash", {"command": "echo ok"}) is not None
+    assert _grants.consume(store, "session-1", "*", "Bash", {"command": "echo ok"}) is None

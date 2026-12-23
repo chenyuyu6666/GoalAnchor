@@ -133,7 +133,7 @@ class FakeTransport:
 
 def client(transport):
     return ProbeClient(transport, workspace=Path.cwd(), provider="p", model="m",
-                       timeout=0.06, cleanup_timeout=0.02)
+                       timeout=5.0, cleanup_timeout=1.0)
 
 
 def test_completed_event_itself_contains_type_and_payload():
@@ -193,7 +193,10 @@ def test_callbacks_are_explicitly_denied_without_synthetic_auth_or_answers():
 
 
 def test_wrong_ack_id_cannot_satisfy_send_even_if_terminal_arrives():
-    result = client(FakeTransport(wrong_ack=True)).run(send=True)
+    # The ACK id never matches, so this run is bounded by its (deliberately tiny) deadline.
+    probe = ProbeClient(FakeTransport(wrong_ack=True), workspace=Path.cwd(), provider="p", model="m",
+                        timeout=0.06, cleanup_timeout=0.02)
+    result = probe.run(send=True)
     assert result["outcome"] == "UNKNOWN"
     assert result["send_count"] == 1
     assert result["stop_sent"] is True
@@ -201,7 +204,9 @@ def test_wrong_ack_id_cannot_satisfy_send_even_if_terminal_arrives():
 
 def test_timeout_stop_is_once_and_replay_success_remains_unknown():
     transport = FakeTransport(replay=True)
-    probe = client(transport)
+    # The terminal event is replayed but never delivered: only the deadline can end this run.
+    probe = ProbeClient(transport, workspace=Path.cwd(), provider="p", model="m",
+                        timeout=0.06, cleanup_timeout=0.02)
     result = probe.run(send=True)
     assert result["outcome"] == "UNKNOWN"
     assert result["terminal"]["result_type"] == "success"
@@ -239,7 +244,7 @@ def test_preflight_is_default_and_disables_tools_titles_memory_and_workflows():
 def test_explicit_reasoning_level_is_sent_and_verified_in_snapshot():
     transport = FakeTransport()
     probe = ProbeClient(transport, workspace=Path.cwd(), provider="p", model="m", reasoning_level="medium",
-                        timeout=0.06, cleanup_timeout=0.02)
+                        timeout=5.0, cleanup_timeout=1.0)
     result = probe.run()
     assert result["outcome"] == "PREFLIGHT_VERIFIED"
     create = next(m for m in transport.sent if m.get("method") == "session/create")["params"]
@@ -250,7 +255,7 @@ def test_explicit_reasoning_level_is_sent_and_verified_in_snapshot():
 def test_wrong_readback_reasoning_level_prevents_send():
     transport = FakeTransport(read_model={"providerId": "p", "modelId": "m", "options": {"reasoningLevel": "low"}})
     probe = ProbeClient(transport, workspace=Path.cwd(), provider="p", model="m", reasoning_level="medium",
-                        timeout=0.06, cleanup_timeout=0.02)
+                        timeout=5.0, cleanup_timeout=1.0)
     result = probe.run(send=True)
     assert result["send_count"] == 0
     assert result["failure"]["category"] == "MODEL_BINDING_MISMATCH"
@@ -266,7 +271,7 @@ def test_snapshot_thought_level_current_is_a_verified_reasoning_source():
 
     transport = SplitThoughtLevel()
     probe = ProbeClient(transport, workspace=Path.cwd(), provider="p", model="m", reasoning_level="low",
-                        timeout=0.06, cleanup_timeout=0.02)
+                        timeout=5.0, cleanup_timeout=1.0)
     result = probe.run(send=True)
     assert result["outcome"] == "SUCCESS"
     assert result["binding_verified"] is True
@@ -287,7 +292,7 @@ def test_reasoning_sources_must_match_each_other_and_requested_level(model_level
             return snapshot
 
     probe = ProbeClient(DivergentThoughtLevel(), workspace=Path.cwd(), provider="p", model="m",
-                        reasoning_level="low", timeout=0.06, cleanup_timeout=0.02)
+                        reasoning_level="low", timeout=5.0, cleanup_timeout=1.0)
     result = probe.run(send=True)
     assert result["send_count"] == 0
     assert result["binding_verified"] is False

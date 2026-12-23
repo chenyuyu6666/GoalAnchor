@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import compat
+from .._grants import HOST_ENV
 from .._hosts.mcp_json import SERVER_NAME as MCP_SERVER_NAME
 from .._hosts.mcp_json import load_json as load_json_object
 from .._hosts.mcp_json import merge_servers, write_json
@@ -39,6 +40,7 @@ from . import PLUGIN_NAME
 from .paths import (
     MARKERS,
     audit_path,
+    candidate_grant_stores,
     config_root,
     default_grants_path,
     mcp_config_path,
@@ -46,12 +48,12 @@ from .paths import (
     project_root,
     python_executable,
     skills_root,
+    user_scope_interpreter,
 )
 from .plugin import (
     DEFAULT_MATCHER,
     MANIFEST_DIR,
     MANIFEST_FILE,
-    MCP_FILE,
     SKILL_DIR,
     hook_events,
     hook_launcher,
@@ -220,7 +222,15 @@ def install(
     settings = config / "settings.json"
     plugin_dir = plugin_root(scope, project=root, home=home)
     grants = default_grants_path(root)
-    python = python_executable(root)
+    # A user scope installation lives outside the project, so it must not run
+    # on the project's virtual environment: that project can be moved or
+    # deleted, and a launcher that cannot start makes the host block every
+    # mutating tool call.
+    # A user scope installation serves every project of the user, so it may
+    # not run on the virtual environment of the checkout it was installed
+    # from: that checkout can be moved or deleted, and a launcher whose
+    # interpreter is gone cannot start the gate.
+    python = python_executable(root) if scope == "project" else user_scope_interpreter(root)
     source_root = _source_root()
     mcp_path = mcp_config_path(mcp_scope, project=root, home=home) if mcp_scope != "off" else None
 
@@ -237,6 +247,7 @@ def install(
         ],
         "mcp_config_path": str(mcp_path) if mcp_path is not None else None,
         "grants": str(grants),
+        "grant_stores_read": [str(store) for store in candidate_grant_stores(root)],
         "audit": str(audit_path(root)),
         "enforcement": enforcement,
         "matcher": matcher,
@@ -328,7 +339,14 @@ def install(
             "type": "stdio",
             "command": python,
             "args": ["-m", "goalanchor.mcp_server"],
-            "env": {"PYTHONPATH": pythonpath(source_root, root)},
+            "env": {
+                "PYTHONPATH": pythonpath(source_root),
+                # The MCP server writes into the grant store of the host that
+                # starts it.  Without this the server falls back to the
+                # default host, and the grant lands in a store this gate
+                # never reads - every mutating call would be denied.
+                HOST_ENV: HOST_TARGET,
+            },
         }
         merged = merge_servers(current, {MCP_SERVER_NAME: entry})
         changed = merged != current
@@ -360,6 +378,24 @@ def _mcp_paths(root: Path, home: str | Path | None) -> list[Path]:
     ]
 
 
+def _installed_enforcement(launcher: Path) -> str | None:
+    """Return the enforcement mode the installed launcher runs with.
+
+    The launcher pins the mode and nothing else, so the mode it carries is
+    the mode the gate is actually enforcing.  ``verify`` has to report it:
+    a user who switched the gate to ``enforce`` needs to see that the
+    switch took effect, and the host never reports the mode itself.
+    """
+
+    try:
+        source = launcher.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for mode in ("audit", "enforce", "off"):
+        if f"--enforcement {mode}" in source:
+            return mode
+    return None
+
 def verify(
     *,
     scope: str = "user",
@@ -373,7 +409,6 @@ def verify(
     settings = config / "settings.json"
     plugin_dir = plugin_root(scope, project=root, home=home)
     manifest = plugin_dir / MANIFEST_DIR / MANIFEST_FILE
-    mcp_file = plugin_dir / MCP_FILE
     mcp_paths = _mcp_paths(root, home)
     mcp_path = mcp_paths[0]
 
@@ -388,11 +423,10 @@ def verify(
         "plugin_exists": plugin_dir.is_dir(),
         "plugin_manifest": str(manifest),
         "plugin_manifest_exists": manifest.is_file(),
-        "plugin_mcp": str(mcp_file),
-        "plugin_mcp_exists": mcp_file.is_file(),
         "plugin_skill": str(plugin_dir / SKILL_DIR / "SKILL.md"),
         "plugin_skill_exists": (plugin_dir / SKILL_DIR / "SKILL.md").is_file(),
         "grants": str(default_grants_path(root)),
+        "grant_stores_read": [str(store) for store in candidate_grant_stores(root)],
         "audit": str(audit_path(root)),
         "mcp_config": str(mcp_path),
         "mcp_config_exists": mcp_path.is_file(),
@@ -453,13 +487,13 @@ def verify(
     launcher = config / "goalanchor" / hook_script_name()
     checks["hook_launcher"] = str(launcher)
     checks["hook_launcher_exists"] = launcher.is_file()
+    checks["enforcement"] = _installed_enforcement(launcher)
     checks["ok"] = bool(
         checks["settings_exists"]
         and checks["goalanchor_hook_entries"]
         and checks["hook_launcher_exists"]
         and checks["plugin_exists"]
         and checks["plugin_manifest_exists"]
-        and checks["plugin_mcp_exists"]
         and skill_ok
     )
     return checks
@@ -536,8 +570,12 @@ def uninstall(
             )
         if not dry_run:
             shutil.rmtree(plugin_dir)
-        removed_plugin = True
-    report["plugin"] = {"path": str(plugin_dir), "removed": removed_plugin}
+            removed_plugin = True
+    report["plugin"] = {
+        "path": str(plugin_dir),
+        "removed": removed_plugin,
+        "would_remove": bool(plugin_dir.is_dir()),
+    }
 
     # The gate launcher lives outside the plugin package so that removing the
     # package cannot leave a broken command behind in settings.json.
@@ -549,8 +587,12 @@ def uninstall(
             parent = launcher.parent
             if parent.is_dir() and not any(parent.iterdir()):
                 parent.rmdir()
-        removed_launcher = True
-    report["hook_launcher"] = {"path": str(launcher), "removed": removed_launcher}
+            removed_launcher = True
+    report["hook_launcher"] = {
+        "path": str(launcher),
+        "removed": removed_launcher,
+        "would_remove": launcher.is_file(),
+    }
 
     skills: list[dict[str, Any]] = []
     for skill_scope in skill_scopes:
@@ -584,7 +626,9 @@ def uninstall(
             merged["mcpServers"] = updated
             if not dry_run:
                 write_json(candidate, merged, backup=True)
-            removed_paths.append({"path": str(candidate), "removed": True})
+                removed_paths.append({"path": str(candidate), "removed": True})
+            else:
+                removed_paths.append({"path": str(candidate), "removed": False, "would_remove": True})
         report["mcp"] = {
             "path": str(_mcp_paths(root, home)[0]),
             "removed": bool(removed_paths),

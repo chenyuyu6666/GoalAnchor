@@ -349,8 +349,32 @@ CodeBuddy Code CLI 2.191.1 上采集到（证据见
 | 宿主 | Skill 根目录 | 强制面 | MCP 配置 | 强制等级 |
 |---|---|---|---|---|
 | WorkBuddy | `~/.workbuddy/skills`（项目 `.workbuddy/skills`） | `~/.workbuddy/settings.json` → `hooks.PreToolUse`；`matcher` 是正则，命中后执行命令型 hook，可用 `permissionDecision` = `deny` / `ask` / `allow` | `~/.workbuddy/mcp.json` | `hooks` 模式 `LIMITED` |
-| MiniMax Code | `~/.minimax/agents/mavis/skills`（主 agent 根目录优先级最高）、`~/.minimax/skills`（项目 `.minimax/skills`） | `~/.minimax/hooks.json`（顶层需 `"enabled": true`）或插件内 `hooks/hooks.json` | 插件 `servers.mcp.json` | `hooks` 模式 `LIMITED` |
-| StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`<项目>/.stepcode/skills`、`~/.agents/skills` | `~/.stepcode/agent/extensions/goalanchor-guard.mjs`：`pi.on('tool_call')` 返回 `{block: true}` 即被宿主拒绝 | `~/.stepcode/config.toml` → `[mcp_servers.goalanchor]` | `extension` 模式 `LIMITED` |
+| MiniMax Code | `~/.minimax/agents/mavis/skills`（主 agent 根目录优先级最高）、`~/.minimax/skills`（项目 `.minimax/skills`） | `~/.minimax/hooks.json`（顶层需 `"enabled": true`）或插件内 `hooks/hooks.json`；**门控不注册 `matcher`**——宿主把 matcher 当"精确候选"而不是正则，写 `mcp__.+` 会让每个 MCP 调用绕过门控；不带 matcher 时宿主对每次工具调用都跑处理器，由门控自己判定哪些调用需要授权 | 插件 `servers.mcp.json`（带 `GOALANCHOR_HOST`） | `hooks` 模式 `LIMITED` |
+| StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`<项目>/.stepcode/skills`、`~/.agents/skills` | `~/.stepcode/agent/extensions/goalanchor-guard.mjs`：`pi.on('tool_call')` 返回 `{block: true}` 即被宿主拒绝；`audit`/`off` 不拦截，只有 `enforce` 才在助手跑起来并拒绝时拦下 | `~/.stepcode/config.toml` → `[mcp_servers.goalanchor]`（带 `GOALANCHOR_HOST`） | `extension` 模式 `LIMITED` |
+
+**MiniMax Code 的宿主语义与另外两个不同**，门控按它的语义写：
+
+- `matcher` 是**精确候选**列表而不是正则，所以门控**不注册 matcher**：宿主对每次工具调用都跑
+  处理器，由门控自己判定哪些调用需要一次性授权（只读工具与未知工具照旧放行）。
+- 宿主把**退出码 0 与 2 之外**的一切都当成 hook 失败并**放行**这次调用，所以门控启动器在
+  自己起不来时（导入失败）必须自己输出拒绝并以 2 退出，而不是崩溃——崩溃就是失效开放。
+- 宿主会为同一来源分配带 `_2` 后缀的运行时名，`goalanchor_2` 与 `goalanchor` 是同一个 server；
+  门控按归一化后的名字判断，GoalAnchor 自己的 MCP 工具始终豁免。
+- 用户作用域与项目作用域各注册一次门控时，同一次工具调用会被两个处理器各跑一遍：第一遍消费掉
+  一次性授权，第二遍找不到授权就把已批准的操作拒掉。安装器因此拒绝重复注册（`--dry-run` 只警告），
+  `verify` 报 `gate_duplicate` 与 `gate_duplicate_file`；门控另外记录"这次调用已被授权"，重复的
+  处理器看到记录就放行。
+- `verify` 还报 `gate_matcher_stale`：本机装的是 #66 之前的门控（matcher 还是旧的精确候选）时，
+  MCP 覆盖并没有生效，重装一次即可。
+
+**MCP server 知道自己服务哪个 host**：每个宿主写的 MCP 声明都带 `GOALANCHOR_HOST`，
+`goalanchor_preflight` 按"显式 `host` 参数 → 该环境变量 → `antigravity`"解析 host。签发方因此与
+门控落在同一个库里——否则授权会签进另一个宿主的库，那边的门控永远读不到，每一次变更类调用都被
+判成"没有一次性授权"。
+
+**授权签名在两侧归一**：签发方哈希的是 Python 对象，门控拿到的是宿主给的 JSON 文本再解析回来；
+JSON 只有一种数字类型，`30.0` 到门控那里就是 `30`。整数值浮点在哈希前折成整数（超出精确整数范围
+的浮点保持浮点），两边才算同一个操作——否则签好的授权永远消费不掉。
 
 命令：
 
@@ -377,7 +401,11 @@ StepCode 另外提供**原生审核子代理**：`~/.stepcode/agent/agents/goala
 
 门控启动器**放在插件包之外**（WorkBuddy `~/.workbuddy/goalanchor/`、MiniMax Code
 `~/.minimax/goalanchor/`）：宿主的插件管理器一旦移除插件目录，插件包内的命令就会失效，而宿主在
-命令起不来时会拦下所有变更类调用。插件包本身只承载 Skill 与 MCP 声明，**不再重复注册门控**——
+命令起不来时会拦下所有变更类调用。插件包本身**只承载 Skill**，不再声明门控、启动器或 MCP
+server：宿主自己的 `~/.workbuddy/mcp.json` 是 MCP server 唯一的声明处，写的是解析好的
+解释器绝对路径与 `-m goalanchor.mcp_server`，工作目录由宿主决定——插件包里的声明既起不来
+（裸解释器没有模块参数），又把 server 的工作目录钉在插件目录下，签发方写出的授权库门控根本找不到。
+**不再重复注册门控**——
 若同一门控在 `settings.json` 与插件包里各注册一次，宿主注册插件后会跑两遍：第一次消费掉一次性
 授权，第二次找不到授权，反而把刚被批准的操作拒掉。
 
@@ -385,6 +413,43 @@ StepCode 另外提供**原生审核子代理**：`~/.stepcode/agent/agents/goala
 与 `goalanchor_preflight` 写入的库一致。把安装期的项目目录写死，会让换到别的项目后的会话永远读到
 另一个授权库，于是每一次变更类调用都被判成"没有一次性授权"。重装安装器会重写启动器，
 所以 `--enforcement` 的切换立即生效。
+
+启动器里也**不出现安装期的项目与它的虚拟环境**：`PYTHONPATH` 只有源码根，用户作用域的解释器
+取自安装时正在运行的那个（若它就在安装期项目的 `.venv` 里，则退到该虚拟环境的基础解释器）。
+否则那个 checkout 一旦被移动或删除，启动器就会指向一个过期或根本不存在的 GoalAnchor 包，
+门控起不来——WorkBuddy 遇到命令起不来会拦下所有变更类调用。
+
+授权由 MCP server 签发、门控消费，两边必须指向同一个库，而 MCP server 的工作目录门控看不见：
+宿主按 MCP SDK 的约定用 `cwd = 条目里的 cwd ?? 宿主进程的工作目录` 启动 stdio server
+（在同族 CodeBuddy Code CLI 2.191.1 的安装包里读到：`cwdDir: this.serverParams.cwd ?? process.cwd()`），
+MiniMax Code 则固定用 home 目录。因此三个门控都会读**几个可能的库**：会话所在项目的库与 home
+目录下的库——WorkBuddy 额外读门控进程工作目录下的那一个，StepCode 则按门控进程的工作目录解析
+项目库，MiniMax Code 的 MCP server 固定以 home 目录为工作目录。读到的授权仍绑定会话与精确操作，
+读第二个库不会放宽授权范围。
+门控**不创建库**：库由签发授权的 MCP server 创建，不存在的库里不可能有授权。
+
+每个适配器都在自己的 `paths` 模块里给出**唯一一份**清单 `candidate_grant_stores()`，门控与
+`install`/`verify` 报告共用它：报告里的 `grant_stores_read` 就是门控实际会读的那些库
+（只列已经存在的）。报告里那个固定的单库路径（`grants` / `grants_path`）只是项目那一个锚点，
+不构成"门控只读这一个库"的承诺。
+
+授权的**会话与模型绑定按门控知道的过滤**：WorkBuddy 的宿主不报告模型，门控拿不到这个绑定，
+此时按任意模型匹配——否则 agent 把授权绑到自己的模型名上（agent 知道模型名，却不知道宿主会话 id），
+授权就永远消费不掉。**会话绑定始终严格**：别的会话签发的授权不会被消费掉。
+
+**enforcement 模式决定门控拦不拦**，三个宿主语义一致：`audit`（三个安装器的出厂默认）只记录不拦截，
+记录里区分"有一次性授权覆盖这次操作"与"没有覆盖"，**即使一个授权库都不存在也照样放行**；
+`enforce` 才在没有精确授权时拒绝变更类调用；`off` 什么都不做。
+
+模式写在宿主实际执行的东西里——StepCode 扩展的 `const ENFORCEMENT`、WorkBuddy 启动器的
+`--enforcement`、MiniMax Code hook 命令的 `--enforcement`——宿主自己从不报告它，因此三个宿主的
+`verify` 都报 `enforcement` 字段，把门控实际生效的模式读回来给用户看。
+
+StepCode 的拦截扩展是从 Python 模板渲染出来的 JavaScript，模板里的值一律按 **JSON 字面量**渲染
+（`json.dumps`），所以未钉死授权库时写的是 `const STORE = null;` 而不是 Python 的 `None`——
+后者不是 JavaScript 字面量，整个扩展会解析失败，宿主随后拦下每一次工具调用。扩展的行为由
+`tests/js/test_stepcode_extension.cjs` 用 `node --test` 驱动真实渲染结果验证，CI 的 JavaScript
+检查会执行它。
 
 **已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的
 `Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit` 与非 goalanchor 的 MCP 工具、

@@ -18,7 +18,7 @@ import os
 import sys
 from pathlib import Path
 
-from .._grants import host_store_path, nearest_project_root
+from .._grants import GRANT_STORE_DIRS, STORE_FILE, nearest_project_root
 
 #: The configuration directory name WorkBuddy uses in both scopes.
 CONFIG_DIR_NAME = ".workbuddy"
@@ -157,7 +157,8 @@ def grants_path(root: str | Path | None = None) -> Path:
     The MCP preflight tool writes grants with
     :func:`goalanchor._grants.host_store_path`, so the hook has to read the
     very same file.  ``GOALANCHOR_WORKBUDDY_GRANTS`` overrides it when the
-    launcher pins an exact path.
+    user pins an exact path; the launcher does not pin one, because the
+    install-time project is not necessarily the project the session runs in.
     """
 
     override = os.environ.get(GRANTS_ENV, "").strip()
@@ -166,10 +167,67 @@ def grants_path(root: str | Path | None = None) -> Path:
     return default_grants_path(root)
 
 
+def home_grants_path() -> Path:
+    """Return the grant store below the user's home directory.
+
+    A host starts the GoalAnchor MCP server with the working directory of its
+    own process unless the MCP entry names another one, and that server is
+    what issues the grants.  The home directory is therefore a second place a
+    grant can land.
+    """
+
+    return default_grants_path(Path.home())
+
+
+def candidate_grant_stores(root: str | Path | None = None) -> list[Path]:
+    """Return the grant stores the gate may read, most specific first.
+
+    The grant is written by the MCP server, whose working directory the gate
+    cannot see.  Three anchors are plausible and cheap to check: the project
+    the session runs in, the working directory of the host process - which is
+    where the MCP server starts unless its entry names another directory - and
+    the user's home directory.
+
+    Only stores that already exist are returned.  The gate never creates one:
+    the MCP server that issues the grants creates the store, and a store that
+    does not exist cannot hold a grant.
+    """
+
+    override = os.environ.get(GRANTS_ENV, "").strip()
+    if override:
+        pinned = Path(override).expanduser()
+        return [pinned] if pinned.is_file() else []
+    candidates = (default_grants_path(root), default_grants_path(), home_grants_path())
+    stores: list[Path] = []
+    for candidate in candidates:
+        if candidate not in stores and candidate.is_file():
+            stores.append(candidate)
+    return stores
+
+
+#: The directory this host keeps its grant store in.
+HOST_STORE_DIR = GRANT_STORE_DIRS[CONFIG_DIR_NAME[1:]]
+
+
 def default_grants_path(root: str | Path | None = None) -> Path:
     """Return the grant store path for *root*, ignoring the environment."""
 
-    return host_store_path("workbuddy", project_root=project_root(root))
+    base = project_root(root)
+    return base / ".goalanchor" / HOST_STORE_DIR / STORE_FILE
+
+
+def store_path(root: str | Path | None = None) -> Path:
+    """Return the grant store this host uses, honouring the override.
+
+    The MCP server that issues the grants resolves the store through the
+    same function, so a pinned path applies to both sides.  Pinning only the
+    gate would guarantee a mismatch.
+    """
+
+    override = os.environ.get(GRANTS_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    return default_grants_path(root)
 
 
 def audit_path(root: str | Path | None = None) -> Path:
@@ -186,3 +244,33 @@ def python_executable(root: str | Path | None = None) -> str:
         if candidate.is_file():
             return str(candidate)
     return sys.executable
+
+
+def user_scope_interpreter(root: str | Path | None = None) -> str:
+    """Return an interpreter that does not live in the install-time project.
+
+    A user scope installation serves every project of the user, so it must
+    not run on the virtual environment of the checkout it was installed
+    from: that checkout can be moved or deleted, and a launcher whose
+    interpreter is gone cannot start the gate - the host then blocks every
+    mutating tool call.
+
+    The base interpreter of a virtual environment is outside the project, so
+    it survives the checkout; when even that cannot be found, the
+    interpreter on ``PATH`` is the last resort.
+    """
+
+    base = project_root(root)
+    candidate = Path(sys.executable)
+    try:
+        inside_project = candidate.resolve().is_relative_to(base.resolve())
+    except (OSError, ValueError):
+        inside_project = False
+    if not inside_project:
+        return sys.executable
+    base_prefix = Path(sys.base_prefix)
+    for name in ("python.exe", "python"):
+        fallback = base_prefix / name
+        if fallback.is_file():
+            return str(fallback)
+    return "python"

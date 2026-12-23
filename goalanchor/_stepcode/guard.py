@@ -80,14 +80,16 @@ _EXTENSION_TEMPLATE = """\
 // The grant store is resolved at runtime from the working directory of the
 // host, so one user scope installation serves every project.
 
+import {{ appendFileSync, existsSync, mkdirSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
+import {{ dirname, join, resolve }} from "node:path";
 
-const PYTHON = {python!r};
-const STORE = {store!r};
-const MODULE = {module!r};
-const READ_ONLY = new Set({read_only!r});
-const EXEMPT = {exempt!r};
-const ENFORCEMENT = {enforcement!r};
+const PYTHON = {python};
+const STORE = {store};
+const MODULE = {module};
+const READ_ONLY = new Set({read_only});
+const EXEMPT = {exempt};
+const ENFORCEMENT = {enforcement};
 
 function sessionId(ctx) {{
   try {{
@@ -106,15 +108,98 @@ function modelId(ctx) {{
   }}
 }}
 
+// The operation input travels over stdin and never on the command line: a
+// command line holds 32767 characters on Windows and one legal operation
+// may be up to 32 KiB, so the payload would not fit on it.
+function runGate(arguments_, payload) {{
+  return spawnSync(PYTHON, arguments_, {{
+    encoding: "utf-8",
+    timeout: 15000,
+    windowsHide: true,
+    input: payload,
+  }});
+}}
+
+// The nearest directory that looks like a project root.  The grant store
+// lives below it and the audit trail next to the store: the helper resolves
+// the store the same way, so both write to the same file.
+function projectRoot() {{
+  let directory;
+  try {{
+    directory = resolve(process.cwd());
+  }} catch {{
+    return null;
+  }}
+  for (;;) {{
+    if (existsSync(join(directory, ".git")) || existsSync(join(directory, "pyproject.toml"))) {{
+      return directory;
+    }}
+    const parent = dirname(directory);
+    if (parent === directory) {{
+      return directory;
+    }}
+    directory = parent;
+  }}
+}}
+
+// The directory the audit trail lives in.  A pinned store names it; without
+// one the store is resolved at runtime, from the nearest project root of the
+// working directory of the host.
+function auditDirectory() {{
+  if (STORE) {{
+    return dirname(STORE);
+  }}
+  const root = projectRoot();
+  return root === null ? null : join(root, ".goalanchor", "stepcode");
+}}
+
+// A check that could not run is recorded next to the grant store, and
+// reported on stderr, where the host logs it.
+function recordFailure(tool, session, model, reason) {{
+  process.stderr.write(`GoalAnchor: ${{reason}}\\n`);
+  try {{
+    const directory = auditDirectory();
+    if (directory === null) {{
+      return;
+    }}
+    mkdirSync(directory, {{ recursive: true }});
+    const record = {{
+      ts: Date.now() / 1000,
+      host: "stepcode",
+      session_id: session,
+      model: model || null,
+      tool: tool,
+      decision: "allow",
+      reason: reason,
+      enforcement: ENFORCEMENT,
+    }};
+    appendFileSync(join(directory, "audit.jsonl"), JSON.stringify(record) + "\\n", "utf-8");
+  }} catch {{
+    // The audit trail is a report, never a reason to block a tool call.
+  }}
+}}
+
 export default (pi) => {{
   pi.on("tool_call", (event, ctx) => {{
-    const name = String(event?.toolName ?? "").toLowerCase();
-    if (READ_ONLY.has(name)) {{
+    // The host names the tool it is about to run.  The classification is
+    // case insensitive, but the grant is looked up under the name the host
+    // reports: the grant issuer stores the name the preflight record
+    // wrote, and the two may spell the same tool differently.
+    const name = String(event?.toolName ?? "");
+    const kind = name.toLowerCase();
+    if (READ_ONLY.has(kind)) {{
       return undefined;
     }}
-    if (EXEMPT.some((prefix) => name.startsWith(prefix))) {{
+    if (EXEMPT.some((prefix) => kind.startsWith(prefix))) {{
       return undefined;
     }}
+    // The gate is disabled: it never blocks, and it does not even start
+    // the helper - a helper that cannot start is not a denial.
+    if (ENFORCEMENT === "off") {{
+      return undefined;
+    }}
+    const session = sessionId(ctx);
+    const model = modelId(ctx);
     const payload = JSON.stringify(event?.input ?? {{}});
     const arguments_ = [
       "-m",
@@ -123,24 +208,38 @@ export default (pi) => {{
       "--enforcement",
       ENFORCEMENT,
       "--session",
-      sessionId(ctx),
+      session,
       "--model",
-      modelId(ctx),
+      model,
       "--tool",
       name,
-      "--input-json",
-      payload,
+      "--input-stdin",
     ];
     if (STORE) {{
       arguments_.push("--store", STORE);
     }}
-    const result = spawnSync(PYTHON, arguments_, {{
-      encoding: "utf-8",
-      timeout: 15000,
-      windowsHide: true,
-    }});
+    const result = runGate(arguments_, payload);
     if (result.status === 0) {{
       return undefined;
+    }}
+    if (ENFORCEMENT === "audit") {{
+      // Audit mode observes; it never blocks - not even when the helper
+      // could not decide.
+      recordFailure(
+        name,
+        session,
+        model,
+        `GoalAnchor audit mode: the grant check failed (exit ${{result.status}}); the tool call was allowed`,
+      );
+      return undefined;
+    }}
+    if (result.error) {{
+      // The helper never ran, so the gate did not decide anything.
+      const detail = String(result.error.code ?? result.error.message ?? result.error);
+      return {{
+        block: true,
+        reason: `GoalAnchor: the grant check could not run (${{detail}}), so the tool call is blocked`,
+      }};
     }}
     const reason =
       String(result.stdout ?? "").trim() ||
@@ -170,14 +269,17 @@ def render_extension(
 
     if enforcement not in ENFORCEMENT_MODES:
         raise ValueError(f"enforcement must be one of: {', '.join(ENFORCEMENT_MODES)}")
+    # The values are rendered as JSON literals: they are JavaScript, and
+    # Python's repr would write ``None`` for a missing store, which is not a
+    # JavaScript value at all.
     return _EXTENSION_TEMPLATE.format(
         version=version,
-        python=python,
-        store=store_path,
-        module=module,
-        read_only=sorted(READ_ONLY_TOOLS),
-        exempt=list(EXEMPT_PREFIXES),
-        enforcement=enforcement,
+        python=json.dumps(python),
+        store=json.dumps(store_path),
+        module=json.dumps(module),
+        read_only=json.dumps(sorted(READ_ONLY_TOOLS)),
+        exempt=json.dumps(list(EXEMPT_PREFIXES)),
+        enforcement=json.dumps(enforcement),
     )
 
 

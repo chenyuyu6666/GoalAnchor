@@ -115,6 +115,56 @@
 
 ### Fixed
 
+- **WorkBuddy 插件包里的 MCP 声明起不来，也把授权库写偏了**：插件包的 `mcp.json` 声明的是
+  `command: "python"` 且没有模块参数——裸 `python` 会把 stdin 当成 Python 表达式读掉就退出，
+  MCP server 根本不会完成握手（实测 `initialize` 请求无任何响应）；它还把 server 的工作目录
+  钉在 `${PLUGIN_ROOT}`，于是 server 写的授权库落在插件目录下，而门控只在会话项目、门控工作
+  目录与 home 目录里找。宿主一旦注册这个插件包，`goalanchor_preflight` 不可用，授权发不出来，
+  enforce 模式下每一次变更类调用都会被拒。现在**插件包不再声明 MCP server**：宿主自己的
+  `~/.workbuddy/mcp.json` 是唯一的声明处，写的是解析好的解释器绝对路径与
+  `-m goalanchor.mcp_server`，工作目录由宿主决定，签发方与门控因此落在同一个库里。
+- **`GOALANCHOR_WORKBUDDY_GRANTS` 现在签发方也认**：此前只有门控认这个覆盖，签发授权的 MCP
+  server 仍按自己的 `cwd` 写库，于是"钉住授权库"必然造成两边对不上，每一次变更类调用都被拒。
+  现在 `_grants.host_store_path` 对 WorkBuddy 走适配器的 `store_path()`，与门控读的是同一个文件。
+- **MCP 工具的只读判定不再被"看起来像只读"的名字骗过**：判定只看名字里的动词，`search_replace`、
+  `web_write`、`read_write`、`list_files_and_remove` 这类名字都会落到变更类并需要一次性授权；
+  `web_search`、`get_file_contents` 这类仍是只读。
+- **audit 模式现在会查授权库**：此前 audit 分支根本不查库，无论那次操作有没有被授权覆盖，
+  审计记录里写的是同一句话——而这正是 audit 模式唯一要回答的问题。现在 audit 会查一次库
+  （只查不消费），记录会区分"有授权覆盖"与"没有授权覆盖"。
+- **插件包文件与门控启动器改为原子写入**：此前用 `path.write_text` 直写，与文档承诺的
+  "临时文件 + `os.replace`、旧文件留 `.bak`"不符；启动器现在每次安装都会重写，宿主可能正好
+  在读它，写到一半的命令会让宿主拦下所有变更类调用。现在两者都走临时文件 + `os.replace`，
+  并留 `.bak`。
+- **升级后的插件包会清掉它不再拥有的旧文件**：#66 之前的插件包里有两个启动器（其中一个把
+  授权库钉死在安装期的项目上），重装安装器不会删它们，包里仍然留着那份会自己变旧的启动器。
+  现在 `write_plugin` 会清掉 `scripts/`、`hooks/` 与旧目录名。
+- **`uninstall --dry-run` 不再谎报"已删除"**：此前 dry run 也会把插件包、启动器与 MCP 条目
+  报成 `removed: true`，而文件都还在盘上。现在 dry run 报 `removed: false` 与
+  `would_remove: true`。
+- **用户作用域的启动器不再依赖某个项目**：此前用户作用域的启动器跑的是安装期项目的
+  `.venv` 解释器，那个项目被移动或删除后启动器就起不来，宿主于是拦下所有变更类调用。
+  现在用户作用域用安装时正在运行的解释器，项目作用域仍用项目的虚拟环境。
+
+- **门控不会按自己看不见的绑定拒掉授权**：授权可以绑定会话与模型，但 WorkBuddy 的宿主**不报告
+  模型**，门控拿不到这个绑定。此前门控把"未知的模型"当成"只接受未绑定模型的授权"，于是 agent
+  若把授权绑到自己的模型名上（agent 知道自己的模型名，却不知道宿主的会话 id），授权就永远消费
+  不掉，每一次变更类调用都被判成"没有一次性授权"。现在门控用 `None` 表示"宿主没有报告模型"，
+  此时按任意模型匹配；**会话绑定仍然严格**——别的会话签发的授权依旧消费不掉。
+- **门控会读到 MCP server 真正写入的那个授权库**：授权由 MCP server 签发、门控消费，两边必须指向
+  同一个库，而 MCP server 的工作目录门控看不见——宿主按 MCP SDK 的约定用
+  `cwd = 条目里的 cwd ?? 宿主进程的工作目录` 启动 stdio server（同族 CodeBuddy Code CLI 2.191.1
+  的安装包里是 `cwdDir: this.serverParams.cwd ?? process.cwd()`），MiniMax Code 则固定用 home 目录。
+  此前 WorkBuddy 只读事件 `cwd` 推导出的那一个库，StepCode 只读门控进程工作目录下的那一个库：
+  只要两者不同，签发的授权就永远读不到，于是每一次变更类调用都被判成"没有一次性授权"。
+  现在三个门控都读几个可能的库（会话项目、门控工作目录、home 目录）；授权仍绑定会话与精确操作，
+  读第二个库不会放宽授权范围。门控也**不再创建库**：库由签发授权的 MCP server 创建。
+- **StepCode 的拦截扩展有了行为测试**：扩展是从 Python 模板生成的 JavaScript，Python 侧另有一份
+  分类规则，两份实现可能各自漂移——PR #66 修掉的死锁（扩展拦死 `goalanchor__goalanchor_preflight`）
+  在 Python 侧有断言，JS 侧此前完全没有测试，CI 的 JavaScript 检查也只覆盖两个上游脚本。
+  现在新增 `tests/js/test_stepcode_extension.cjs`，用 `node --test` 驱动真实渲染出的扩展：
+  只读工具放行、GoalAnchor 自身的 MCP 工具放行、无授权的变更类调用被拦、有精确授权的调用放行且
+  授权一次性、工具名与参数里的引号/反斜杠/中文不会破坏扩展。
 - **StepCode 门控不再拦死自己的授权签发方**：扩展此前对 `{find, grep, ls, read}` 之外的工具一律
   fail-closed，而 StepCode 把 MCP 工具暴露为 `<server>__<tool>`，于是
   `goalanchor__goalanchor_preflight` 本身被拦——签发授权的那一次调用无法执行，授权流程永远无法开始，
@@ -128,6 +178,83 @@
 - **StepCode 的授权库不再冻结在安装期**：扩展此前把安装时的绝对授权库路径写死进源码，而
   `goalanchor_preflight` 按自己的 `cwd` 写库，换项目后签发与消费指向两个库。现在扩展不写死路径，
   由守卫子进程按工作目录解析，与 MCP server 的解析规则一致。
+- **StepCode 的拦截扩展此前渲染出非法 JavaScript**：模板里的值用 Python 的 `repr` 渲染，而
+  扩展不钉死授权库时 `None` 会被写成 `const STORE = None;`——`None` 不是 JavaScript 字面量，
+  整个扩展解析失败，宿主加载不了扩展，于是**每一次工具调用都被拦下**（连只读工具也一起）。
+  现在模板里的值一律用 `json.dumps` 渲染（`const STORE = null;`），`verify` 读 enforcement
+  的解析也跟着改；新增回归测试：未钉死授权库的渲染结果要通过 `node --check`。
+- **StepCode 的 audit 模式此前会拦下工具调用**：门控在"一个授权库都不存在"时直接走拒绝分支，
+  于是 audit 模式下第一次调用就被拒——而 audit 的承诺是"只记录不拦截"。现在 audit 分支先于
+  拒绝分支：没有库时按"没有一次性授权覆盖这次操作"记录后放行；enforce 模式仍然拒绝。
+- **`verify` 现在报出门控实际生效的 enforcement 模式**：模式写在宿主实际执行的东西里
+  （StepCode 扩展的 `const ENFORCEMENT`、WorkBuddy 启动器的 `--enforcement`、MiniMax Code hook
+  命令的 `--enforcement`），宿主自己从不报告它。此前只有 StepCode 的 `verify` 会报它，另外两个
+  宿主的用户按文档切到 enforce 之后无从确认切换是否生效。现在三个宿主的 `verify` 都报
+  `enforcement` 字段。
+- **报告里的授权库清单现在就是门控真正会读的那些**：三个适配器各自维护"门控会读哪些库"的清单，
+  此前清单写在门控里（内联逻辑），报告里却只给一个固定的库路径——用户据此签发授权，就会签到
+  门控读不到的库里，每次变更类调用都被判成"没有一次性授权"。现在每个适配器都在自己的 `paths`
+  模块里给出唯一一份 `candidate_grant_stores()`，门控与 `install`/`verify` 报告共用它；报告新增
+  `grant_stores_read` 字段，列出门控实际会读的库（只列已存在的：门控从不创建库，不存在的库里
+  不可能有授权）。StepCode 的 `grants_path`/`audit_path` 也改走共享解析，不再自己拼路径、
+  不再写死库文件名。
+- **StepCode 门控此前把工具名强制小写**：签发方按 preflight 记录里的名字签发授权，门控却按宿主
+  报上来的名字（强制小写）查找——记录写 `Bash`、宿主报 `bash` 时，这份授权永远消费不掉，操作被
+  永久拒绝，agent 只会一次次重新 preflight。现在分类仍按大小写不敏感，查找按宿主报上来的原名。
+- **StepCode 门控此前把整个操作负载塞进命令行**：Windows 的命令行只有 32767 字符，而 preflight
+  允许的操作可达 32 KiB，于是 `spawn` 以 `ENAMETOOLONG` 起不来，已批准的操作被永久拒绝。现在
+  负载走 stdin，命令行不再有长度上限。
+- **StepCode 门控此前把"门控没跑起来"当成拒绝**：`audit` 与 `off` 两种模式文档写的是不拦截，
+  但助手起不来时（解释器不存在、负载超限、超时）扩展一律拒绝。现在 `off` 模式根本不拉起助手，
+  `audit` 模式记录后放行，只有助手真的跑起来并返回非零才算拒绝，两种情况的提示语也分开了。
+- **StepCode 的 audit 模式在"门控跑起来却没给出结论"时仍然拦下调用**：门控读不到授权库时以
+  非零码退出，扩展照旧拒绝，而 audit 的承诺是"只记录不拦截"。现在 audit 模式下门控没给出
+  "拒绝"的结论就放行并记录；失败记录也不再只在钉死授权库时才有——未钉死时（默认的用户作用域
+  安装）扩展按门控同样的规则解析出审计目录，失败也进审计文件。
+- **StepCode 门控此前一个授权库读不动就整体拒绝**：门控要读几个可能的库（签发方的工作目录门控
+  看不见），一个损坏的库就打断了整个扫描，后面那个真正存着授权的库根本没被读到。现在某个库读不动
+  就继续试下一个，全部试完仍无授权才拒绝，并把读库失败的原因带进提示。
+- **WorkBuddy 启动器此前仍把安装期项目写进 `PYTHONPATH`**：文档写的是"启动器只固定 enforcement
+  模式，不固定项目目录"，而启动器仍把安装期的 checkout 放进 `PYTHONPATH`——那个 checkout 一旦被
+  移动或删除，启动器就会指向一个过期或根本不存在的 GoalAnchor 包，门控起不来，宿主于是拦下所有
+  变更类调用。现在 `PYTHONPATH` 只有源码根；用户作用域的解释器也不再取自安装期项目的虚拟环境
+  （解释器就在那个 `.venv` 里时退到该虚拟环境的基础解释器）。
+- **MiniMax 门控此前可以靠参数里的一个字符串解锁**：判定"这次调用是不是 GoalAnchor 自己的 MCP
+  调用"时，会递归扫描全部参数，任何一个嵌套字典里的 `server: "goalanchor"` 就把这次变更类调用
+  放行——而那些参数只是被调工具的参数。现在只看执行器载荷顶层承载 server/tool 的字段，
+  自由文本里提到 GoalAnchor 不再解锁门控。
+- **MiniMax 门控此前认不出宿主分配给同一个 server 的运行时名**：宿主会给同一来源分配带 `_2`
+  后缀的名字（`goalanchor_2`），门控此前按 server 名精确比对，于是 GoalAnchor 自己的签发器
+  被当成变更类，enforce 模式下再也签不出授权（与 #66 在 StepCode 上修掉的死锁同一类）。现在归一化
+  server 名，并把工具名作为权威信号。
+- **MiniMax 用户作用域的门控此前钉在安装期 checkout 的 `.venv` 上**：仓库被移动或虚拟环境被重建
+  后启动器起不来，而宿主把退出码 0/2 之外的一切都当失败并**放行**这次调用——门控就此失效开放。
+  现在用户作用域用安装时正在运行的解释器，启动器在导入失败时自己输出拒绝并以 2 退出。
+- **MiniMax 的 `matcher` 此前按正则写**：宿主把 matcher 当"精确候选"列表，`mcp__.+` 永远不匹配，
+  每个 `mcp__<server>__<tool>` 调用都绕过门控。现在门控不注册 matcher，由门控自己判定哪些调用
+  需要授权。
+- **MiniMax 双作用域重复注册此前会把已批准的操作拒掉**：用户作用域与项目作用域各注册一次门控，
+  同一次调用被两个处理器各跑一遍，第一遍消费掉一次性授权，第二遍找不到授权就拒绝。现在安装器
+  拒绝重复注册（`--dry-run` 只警告），`verify` 报 `gate_duplicate`/`gate_duplicate_file`，门控另外
+  记录"这次调用已被授权"让重复的处理器放行。
+- **MiniMax 的只读判定此前会放过没列入的变更动词**：`web_publish`、`web_deploy`、`info_publish`
+  这类名字被当成只读。现在改成白名单式判定：只读词表之外的都按变更类处理。
+- **MiniMax 的 `verify` 此前看不出装的是旧门控**：本机装的是 #66 之前的版本（matcher 还是旧的
+  精确候选，MCP 覆盖并未生效），`verify` 却照常报好。现在报 `gate_matcher_stale` 并计入 `ok`。
+- **`goalanchor_preflight` 此前把 host 硬编码成 `antigravity`**：每个适配器写的 MCP 声明都没告诉
+  代理该传哪个 host，授权签发进了 Antigravity 的库，StepCode/MiniMax Code/WorkBuddy 的门控永远
+  读不到它。现在每个宿主写的 MCP 声明都带 `GOALANCHOR_HOST`，preflight 按"显式参数 → 环境变量 →
+  antigravity"解析 host，签发方与门控落在同一个库里。
+- **`peek()`/`consume()` 此前会把授权库文件创建出来**，与"门控从不创建库"这句承诺相反：库应由签发
+  授权的 MCP server 创建。现在读路径用 `mode=ro`、写路径用 `mode=rw` 打开已有的库，文件不存在就
+  直接返回"没有授权"，连目录都不再被创建。
+- **授权签名此前在两侧可能不同**：签发方哈希的是 Python 对象，门控拿到的是宿主给的 JSON 文本再
+  解析回来，而 JSON 只有一种数字类型——`30.0` 到门控那里就是 `30`，两个哈希不同，签好的授权永远
+  消费不掉。现在整数值浮点在哈希前折成整数（超出精确整数范围的浮点保持浮点），两边一致。
+- **CI 的 JavaScript 检查现在覆盖 StepCode 扩展**：此前 `node --test` 只跑
+  `tests/js/test_pi_desktop.cjs`，StepCode 扩展的行为测试在 CI 上从不执行，扩展渲染成非法
+  JavaScript 也就不会被发现。现在同一个 job 里渲染真实扩展并跑
+  `tests/js/test_stepcode_extension.cjs`，另加一道 `node --check` 检查未钉死授权库的渲染结果。
 - **WorkBuddy 的 `--enforcement` 切换立即生效**：启动器此前只在文件不存在时写一次，于是
   `install(--enforcement audit)` 之后再 `install(--enforcement enforce)` 仍是 audit（实测
   `LAUNCHER REWRITTEN: False`）。现在每次安装都重写启动器，文档所写的切换步骤才成立。
@@ -168,6 +295,12 @@
 
 ### Verified
 
+- 三个原生宿主门控复核（PR #68）：pytest 1,614 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
+  Skill bundle sync 通过；`node --test tests/js/test_stepcode_extension.cjs` 6/6 通过，
+  未钉死授权库的扩展渲染结果 `node --check` 通过。复核期间修掉两处自查出的严重缺陷：扩展渲染出
+  `const STORE = None;`（不是 JavaScript 字面量，整个扩展解析失败，宿主随后拦下每一次工具调用）
+  与 audit 模式在"一个授权库都不存在"时反而拒绝工具调用；两条都补了回归测试。CI 的 JavaScript
+  检查新增"渲染真实扩展并跑行为测试"与"未钉死授权库的渲染结果要过 `node --check`"两步。
 - ZCode 仲裁者字段契约修复（PR #64）：pytest 1,580 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
   Skill bundle sync 通过。四条新断言在修复前均为红灯（提示词契约、StepCode 档案、仲裁者
   多余 `findings` 键、app-server 的 `strict_binding` 拒绝），修复后转绿；新增

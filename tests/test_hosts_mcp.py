@@ -36,6 +36,9 @@ def test_workbuddy_and_minimax_merge_keep_the_users_other_servers(tmp_path: Path
 
         servers = _read_json(path)["mcpServers"]
         assert servers["magpie"] == {"type": "http", "url": "http://127.0.0.1:3425/mcp"}
+        # The low-level writer is called without a host here, so it writes no
+        # environment at all; `register_mcp` is the entry point that names the
+        # host (see the test below).
         assert servers["goalanchor"] == {
             "type": "stdio",
             "command": "python",
@@ -44,6 +47,38 @@ def test_workbuddy_and_minimax_merge_keep_the_users_other_servers(tmp_path: Path
         }
         assert result["changed"] is True
         assert result["preserved_servers"] == ["magpie"]
+
+
+def test_the_mcp_entry_names_the_host_it_serves(tmp_path: Path) -> None:
+    """The MCP server writes its grants into one host's store.
+
+    Without the host in the environment it falls back to Antigravity, so a
+    grant issued from another host lands in a store that host's gate never
+    reads.
+    """
+
+    for target, config_name in (
+        ("workbuddy", ".workbuddy/mcp.json"),
+        ("minimax", ".minimax/mcp.json"),
+    ):
+        home = tmp_path / target
+
+        register_mcp(target, home=home)
+
+        servers = _read_json(home / config_name)["mcpServers"]
+        assert servers["goalanchor"]["env"]["GOALANCHOR_HOST"] == target
+
+
+def test_the_stepcode_entry_names_the_host_it_serves(tmp_path: Path) -> None:
+    """The same for the TOML host."""
+
+    home = tmp_path / "home"
+
+    register_mcp("stepcode", home=home)
+
+    config = home / ".stepcode" / "config.toml"
+    parsed = tomllib.loads(config.read_text(encoding="utf-8"))
+    assert parsed["mcp_servers"]["goalanchor"]["env"]["GOALANCHOR_HOST"] == "stepcode"
 
 
 def test_json_registration_is_idempotent_and_atomic(tmp_path: Path) -> None:
