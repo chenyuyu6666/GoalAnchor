@@ -110,9 +110,45 @@ _READ_ONLY_MCP_PREFIXES = (
     "capabilities",
 )
 
-#: A name that chains a second action is a mutation even when it starts with
-#: a read-only prefix: "search_and_replace" changes the workspace.
-_COMPOUND_ACTION_WORDS = frozenset({"and", "or", "then", "plus"})
+#: Verbs that change something.  A prefixed name that contains one of them
+#: anywhere is a mutation: "search_replace" and "list_files_and_remove" read
+#: like a read, and both write.
+_MUTATING_VERBS = frozenset(
+    {
+        "add",
+        "apply",
+        "commit",
+        "create",
+        "delete",
+        "destroy",
+        "drop",
+        "edit",
+        "execute",
+        "install",
+        "insert",
+        "kill",
+        "merge",
+        "move",
+        "mutate",
+        "patch",
+        "post",
+        "push",
+        "put",
+        "remove",
+        "rename",
+        "replace",
+        "reset",
+        "rm",
+        "run",
+        "send",
+        "set",
+        "sync",
+        "truncate",
+        "update",
+        "upload",
+        "write",
+    }
+)
 
 
 def _is_read_only_mcp_tool(name: str) -> bool:
@@ -123,7 +159,7 @@ def _is_read_only_mcp_tool(name: str) -> bool:
     for prefix in _READ_ONLY_MCP_PREFIXES:
         if name.startswith(prefix):
             remainder = name[len(prefix) :].lstrip("_")
-            return remainder.split("_")[0] not in _COMPOUND_ACTION_WORDS
+            return not any(token in _MUTATING_VERBS for token in remainder.split("_"))
     return False
 
 #: The fields of an MCP executor call that carry the server name.
@@ -154,7 +190,7 @@ SESSION_CONTEXT = (
 )
 
 _GRANT_REASON = "GoalAnchor gate: exact one-time grant consumed"
-_AUDIT_REASON = "GoalAnchor audit mode: mutating tool allowed without a grant"
+_AUDIT_REASON = "GoalAnchor audit mode: no one-time grant covers this operation"
 _OFF_REASON = "GoalAnchor gate disabled: mutating tool allowed"
 _INTERNAL_ERROR_REASON = (
     "GoalAnchor gate failed closed: the grant store could not be read, so no "
@@ -340,6 +376,31 @@ def consume_grant(
     return None
 
 
+def peek_grant(
+    store_paths: Sequence[Path],
+    *,
+    session_id: str,
+    model: str | None,
+    tool: str,
+    tool_input: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Return a grant that would cover this operation, without consuming it.
+
+    Audit mode exists to tell a covered operation from an uncovered one, so
+    it has to look the grant up - without consuming it, because the
+    operation it covers has not run yet.
+    """
+
+    for store in store_paths:
+        try:
+            grant = _grants.peek(store, session_id, model, tool, tool_input)
+        except Exception:
+            continue
+        if grant is not None:
+            return grant
+    return None
+
+
 def decide(
     event: Mapping[str, Any],
     *,
@@ -366,7 +427,20 @@ def decide(
         _audit(audit_path, event, tool=tool, decision="allow", reason=_OFF_REASON)
         return "allow", None
     if enforcement == "audit":
-        _audit(audit_path, event, tool=tool, decision="allow", reason=_AUDIT_REASON)
+        covered = peek_grant(
+            store_paths,
+            session_id=_text(event.get("session_id")),
+            model=_text(event.get("model")) or None,
+            tool=tool,
+            tool_input=tool_input,
+        )
+        reason = (
+            "GoalAnchor audit mode: a one-time grant covers this operation, "
+            "which was not consumed"
+            if covered is not None
+            else _AUDIT_REASON
+        )
+        _audit(audit_path, event, tool=tool, decision="allow", reason=reason)
         return "allow", None
     session_id = _text(event.get("session_id"))
     # ``None`` means the host did not report a model: the gate must not

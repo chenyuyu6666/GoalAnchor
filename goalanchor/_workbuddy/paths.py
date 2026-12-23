@@ -18,7 +18,7 @@ import os
 import sys
 from pathlib import Path
 
-from .._grants import host_store_path, nearest_project_root
+from .._grants import GRANT_STORE_DIRS, STORE_FILE, nearest_project_root
 
 #: The configuration directory name WorkBuddy uses in both scopes.
 CONFIG_DIR_NAME = ".workbuddy"
@@ -205,10 +205,29 @@ def candidate_grant_stores(root: str | Path | None = None) -> list[Path]:
     return stores
 
 
+#: The directory this host keeps its grant store in.
+HOST_STORE_DIR = GRANT_STORE_DIRS[CONFIG_DIR_NAME[1:]]
+
+
 def default_grants_path(root: str | Path | None = None) -> Path:
     """Return the grant store path for *root*, ignoring the environment."""
 
-    return host_store_path("workbuddy", project_root=project_root(root))
+    base = project_root(root)
+    return base / ".goalanchor" / HOST_STORE_DIR / STORE_FILE
+
+
+def store_path(root: str | Path | None = None) -> Path:
+    """Return the grant store this host uses, honouring the override.
+
+    The MCP server that issues the grants resolves the store through the
+    same function, so a pinned path applies to both sides.  Pinning only the
+    gate would guarantee a mismatch.
+    """
+
+    override = os.environ.get(GRANTS_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    return default_grants_path(root)
 
 
 def audit_path(root: str | Path | None = None) -> Path:

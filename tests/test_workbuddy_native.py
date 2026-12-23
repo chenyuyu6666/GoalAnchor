@@ -357,7 +357,6 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
         skill_source=None,
     )
     assert (plugin_dir / ".codebuddy-plugin" / "plugin.json").is_file()
-    assert (plugin_dir / "mcp.json").is_file()
     manifest = json.loads((plugin_dir / ".codebuddy-plugin" / "plugin.json").read_text("utf-8"))
     assert manifest["name"] == "goalanchor"
     # The package ships no hook declaration; settings.json owns the gate.
@@ -369,6 +368,10 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
     # outside the package, which a host plugin manager may remove.
     assert not (plugin_dir / "scripts" / plugin.hook_script_name()).exists()
     assert not (plugin_dir / "scripts" / plugin.mcp_script_name()).exists()
+    # And no MCP declaration: it would name the bare interpreter without the
+    # module argument (the server would never start) and pin the server to
+    # the package directory, where the gate does not look for the store.
+    assert not (plugin_dir / "mcp.json").exists()
 
 
 def test_install_rewrites_the_launcher_when_the_enforcement_mode_changes(
@@ -485,19 +488,161 @@ def test_an_mcp_tool_that_chains_an_action_is_not_read_only(
     workspace: tuple[Path, Path],
 ) -> None:
     """The read-only verdict comes from the name, so the name has to be read
-    carefully: "search_and_replace" changes the workspace."""
+    carefully: "search_replace" changes the workspace."""
 
     _home, project = workspace
-    assert hook.classify_tool("mcp__magpie__web_search") == "read_only"
-    assert hook.classify_tool("mcp__magpie__get_user_profile") == "read_only"
-    assert hook.classify_tool("mcp__magpie__search_and_replace") == "mutating"
-    assert hook.classify_tool("mcp__magpie__check_and_apply") == "mutating"
+    for name in (
+        "mcp__magpie__web_search",
+        "mcp__magpie__get_user_profile",
+        "mcp__magpie__get_file_contents",
+    ):
+        assert hook.classify_tool(name) == "read_only", name
+    for name in (
+        "mcp__magpie__search_replace",
+        "mcp__magpie__web_write",
+        "mcp__magpie__read_write",
+        "mcp__magpie__list_files_and_remove",
+        "mcp__magpie__search_and_replace",
+    ):
+        assert hook.classify_tool(name) == "mutating", name
     result = hook.decide_pre_tool_use(
         _event("mcp__magpie__search_and_replace", {"query": "x"}),
         enforcement="enforce",
         root=project,
     )
     assert result["allowed"] is False
+
+
+def test_the_issuer_and_the_gate_agree_on_a_pinned_grant_store(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An override that only the gate honours guarantees a mismatch."""
+
+    home, project = workspace
+    pinned = tmp_path / "pinned.sqlite3"
+    monkeypatch.setenv("GOALANCHOR_WORKBUDDY_GRANTS", str(pinned))
+
+    assert _grants.host_store_path(HOST_NAME) == pinned
+    assert paths.store_path(project) == pinned
+
+    _grants.issue(
+        pinned,
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+
+    assert result["allowed"] is True
+
+
+def test_audit_mode_tells_a_covered_operation_from_an_uncovered_one(
+    workspace: tuple[Path, Path],
+) -> None:
+    """Audit mode exists to answer exactly that question."""
+
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    covered = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="audit", root=project
+    )
+    uncovered = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo other"}), enforcement="audit", root=project
+    )
+
+    assert covered["allowed"] is True
+    assert uncovered["allowed"] is True
+    records = [
+        json.loads(line)
+        for line in (project / ".goalanchor" / HOST_NAME / "audit.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    reasons = [record["reason"] for record in records]
+    assert any("covers this operation" in reason for reason in reasons)
+    assert any("no one-time grant covers" in reason for reason in reasons)
+    # Audit mode observes the grant, it does not consume it.
+    assert (
+        hook.decide_pre_tool_use(
+            _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+        )["allowed"]
+        is True
+    )
+
+
+def test_an_upgraded_package_loses_the_launchers_it_no_longer_owns(
+    workspace: tuple[Path, Path],
+) -> None:
+    """A package written before the fix still carries the stale launcher."""
+
+    home, project = workspace
+    plugin_dir = paths.plugin_root("user", project=project, home=home)
+    stale = plugin_dir / "scripts" / plugin.hook_script_name()
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text("@echo off\nrem stale launcher\n", encoding="utf-8")
+
+    install.install(scope="user", project=project, home=home)
+
+    assert not stale.exists()
+    assert not (plugin_dir / "scripts").exists()
+
+
+def test_the_launcher_is_written_atomically_and_keeps_a_backup(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home, enforcement="audit")
+    launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    assert "--enforcement enforce" in launcher.read_text(encoding="utf-8")
+    assert launcher.with_name(launcher.name + ".bak").is_file()
+    assert not launcher.with_name(launcher.name + ".tmp").exists()
+
+
+def test_the_user_scope_launcher_does_not_depend_on_a_project(
+    workspace: tuple[Path, Path],
+) -> None:
+    """A project that is moved or deleted must not break the gate."""
+
+    home, project = workspace
+    venv = project / ".venv" / "Scripts" / "python.exe"
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    venv.write_text("", encoding="utf-8")
+
+    install.install(scope="user", project=project, home=home, enforcement="enforce")
+
+    body = (home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()).read_text(
+        encoding="utf-8"
+    )
+    assert str(venv) not in body
+
+
+def test_uninstall_dry_run_does_not_claim_it_removed_anything(
+    workspace: tuple[Path, Path],
+) -> None:
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+    launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
+
+    report = install.uninstall(scope="user", project=project, home=home, dry_run=True)
+
+    assert launcher.is_file()
+    assert report["hook_launcher"]["removed"] is False
+    assert report["hook_launcher"]["would_remove"] is True
+    assert report["plugin"]["removed"] is False
+    assert report["plugin"]["would_remove"] is True
 
 
 def test_verify_does_not_report_a_hook_file_that_is_never_written(

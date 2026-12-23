@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ from . import PLUGIN_NAME
 from .paths import (
     MARKERS,
     audit_path,
+    candidate_grant_stores,
     config_root,
     default_grants_path,
     mcp_config_path,
@@ -51,7 +53,6 @@ from .plugin import (
     DEFAULT_MATCHER,
     MANIFEST_DIR,
     MANIFEST_FILE,
-    MCP_FILE,
     SKILL_DIR,
     hook_events,
     hook_launcher,
@@ -220,7 +221,11 @@ def install(
     settings = config / "settings.json"
     plugin_dir = plugin_root(scope, project=root, home=home)
     grants = default_grants_path(root)
-    python = python_executable(root)
+    # A user scope installation lives outside the project, so it must not run
+    # on the project's virtual environment: that project can be moved or
+    # deleted, and a launcher that cannot start makes the host block every
+    # mutating tool call.
+    python = python_executable(root) if scope == "project" else sys.executable
     source_root = _source_root()
     mcp_path = mcp_config_path(mcp_scope, project=root, home=home) if mcp_scope != "off" else None
 
@@ -237,6 +242,7 @@ def install(
         ],
         "mcp_config_path": str(mcp_path) if mcp_path is not None else None,
         "grants": str(grants),
+        "grant_stores_read": [str(store) for store in candidate_grant_stores(root)],
         "audit": str(audit_path(root)),
         "enforcement": enforcement,
         "matcher": matcher,
@@ -373,7 +379,6 @@ def verify(
     settings = config / "settings.json"
     plugin_dir = plugin_root(scope, project=root, home=home)
     manifest = plugin_dir / MANIFEST_DIR / MANIFEST_FILE
-    mcp_file = plugin_dir / MCP_FILE
     mcp_paths = _mcp_paths(root, home)
     mcp_path = mcp_paths[0]
 
@@ -388,8 +393,6 @@ def verify(
         "plugin_exists": plugin_dir.is_dir(),
         "plugin_manifest": str(manifest),
         "plugin_manifest_exists": manifest.is_file(),
-        "plugin_mcp": str(mcp_file),
-        "plugin_mcp_exists": mcp_file.is_file(),
         "plugin_skill": str(plugin_dir / SKILL_DIR / "SKILL.md"),
         "plugin_skill_exists": (plugin_dir / SKILL_DIR / "SKILL.md").is_file(),
         "grants": str(default_grants_path(root)),
@@ -459,7 +462,6 @@ def verify(
         and checks["hook_launcher_exists"]
         and checks["plugin_exists"]
         and checks["plugin_manifest_exists"]
-        and checks["plugin_mcp_exists"]
         and skill_ok
     )
     return checks
@@ -536,8 +538,12 @@ def uninstall(
             )
         if not dry_run:
             shutil.rmtree(plugin_dir)
-        removed_plugin = True
-    report["plugin"] = {"path": str(plugin_dir), "removed": removed_plugin}
+            removed_plugin = True
+    report["plugin"] = {
+        "path": str(plugin_dir),
+        "removed": removed_plugin,
+        "would_remove": bool(plugin_dir.is_dir()),
+    }
 
     # The gate launcher lives outside the plugin package so that removing the
     # package cannot leave a broken command behind in settings.json.
@@ -549,8 +555,12 @@ def uninstall(
             parent = launcher.parent
             if parent.is_dir() and not any(parent.iterdir()):
                 parent.rmdir()
-        removed_launcher = True
-    report["hook_launcher"] = {"path": str(launcher), "removed": removed_launcher}
+            removed_launcher = True
+    report["hook_launcher"] = {
+        "path": str(launcher),
+        "removed": removed_launcher,
+        "would_remove": launcher.is_file(),
+    }
 
     skills: list[dict[str, Any]] = []
     for skill_scope in skill_scopes:
@@ -584,7 +594,9 @@ def uninstall(
             merged["mcpServers"] = updated
             if not dry_run:
                 write_json(candidate, merged, backup=True)
-            removed_paths.append({"path": str(candidate), "removed": True})
+                removed_paths.append({"path": str(candidate), "removed": True})
+            else:
+                removed_paths.append({"path": str(candidate), "removed": False, "would_remove": True})
         report["mcp"] = {
             "path": str(_mcp_paths(root, home)[0]),
             "removed": bool(removed_paths),

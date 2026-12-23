@@ -24,6 +24,9 @@ from typing import Any
 
 DEFAULT_TTL_SECONDS = 600
 
+#: The file name of the grant store inside a host directory.
+STORE_FILE = "grants.sqlite3"
+
 #: Directory name each native host uses below ``<project>/.goalanchor``.
 GRANT_STORE_DIRS = {
     "antigravity": "antigravity",
@@ -62,8 +65,14 @@ def host_store_path(host: str, *, project_root: str | Path | None = None) -> Pat
         from ._antigravity.grants import store_path as antigravity_store
 
         return antigravity_store()
+    if key == "workbuddy":
+        # The same for WorkBuddy: an override that only the gate honours
+        # would guarantee that the two sides never meet.
+        from ._workbuddy.paths import store_path as host_store
+
+        return host_store(project_root)
     base = nearest_project_root(project_root)
-    return base / ".goalanchor" / GRANT_STORE_DIRS[key] / "grants.sqlite3"
+    return base / ".goalanchor" / GRANT_STORE_DIRS[key] / STORE_FILE
 
 
 def signature(tool: str, input_data: Mapping[str, Any]) -> str:

@@ -114,15 +114,50 @@ def test_a_grant_bound_to_a_model_is_consumable_when_the_host_reports_none(
 
 def test_an_mcp_tool_that_chains_an_action_is_not_read_only() -> None:
     """The read-only verdict comes from the name, so the name has to be read
-    carefully: "search_and_replace" changes the workspace."""
+    carefully: "search_replace" changes the workspace."""
 
-    assert hook.classify("mcp__magpie__web_search") == "read-only"
-    assert hook.classify("mcp__magpie__get_user_profile") == "read-only"
-    assert hook.classify("mcp__magpie__stats") == "read-only"
-    assert hook.classify("mcp__magpie__search_and_replace") == "mutating"
-    assert hook.classify("mcp__magpie__check_and_apply") == "mutating"
-    assert hook.classify("mcp__magpie__read_and_write") == "mutating"
-    assert hook.requires_grant("mcp__magpie__search_and_replace") is True
+    for name in ("web_search", "get_user_profile", "get_file_contents"):
+        assert hook.classify(f"mcp__magpie__{name}") == "read-only", name
+    for name in (
+        "search_replace",
+        "web_write",
+        "read_write",
+        "list_files_and_remove",
+        "search_and_replace",
+    ):
+        assert hook.classify(f"mcp__magpie__{name}") == "mutating", name
+    assert hook.requires_grant("mcp__magpie__search_replace") is True
+
+
+def test_audit_mode_tells_a_covered_operation_from_an_uncovered_one(tmp_path: Path) -> None:
+    """Audit mode exists to answer exactly that question."""
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "sess-1", "model-1", [{"tool": "write", "input": {"path": "a.txt"}}])
+    audit = tmp_path / "audit.jsonl"
+
+    hook.decide(
+        _event("write", {"path": "a.txt"}),
+        enforcement="audit",
+        store_paths=[store],
+        audit_path=audit,
+    )
+    hook.decide(
+        _event("write", {"path": "other.txt"}),
+        enforcement="audit",
+        store_paths=[store],
+        audit_path=audit,
+    )
+
+    records = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
+    reasons = [record["reason"] for record in records]
+    assert any("covers this operation" in reason for reason in reasons)
+    assert any("no one-time grant covers" in reason for reason in reasons)
+    # Audit mode observes the grant, it does not consume it.
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}), enforcement="enforce", store_paths=[store]
+    )
+    assert decision == "allow"
 
 
 def test_the_grant_issuer_is_never_gated() -> None:

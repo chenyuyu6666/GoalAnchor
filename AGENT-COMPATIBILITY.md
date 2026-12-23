@@ -377,7 +377,11 @@ StepCode 另外提供**原生审核子代理**：`~/.stepcode/agent/agents/goala
 
 门控启动器**放在插件包之外**（WorkBuddy `~/.workbuddy/goalanchor/`、MiniMax Code
 `~/.minimax/goalanchor/`）：宿主的插件管理器一旦移除插件目录，插件包内的命令就会失效，而宿主在
-命令起不来时会拦下所有变更类调用。插件包本身只承载 Skill 与 MCP 声明，**不再重复注册门控**——
+命令起不来时会拦下所有变更类调用。插件包本身**只承载 Skill**，不再声明门控、启动器或 MCP
+server：宿主自己的 `~/.workbuddy/mcp.json` 是 MCP server 唯一的声明处，写的是解析好的
+解释器绝对路径与 `-m goalanchor.mcp_server`，工作目录由宿主决定——插件包里的声明既起不来
+（裸解释器没有模块参数），又把 server 的工作目录钉在插件目录下，签发方写出的授权库门控根本找不到。
+**不再重复注册门控**——
 若同一门控在 `settings.json` 与插件包里各注册一次，宿主注册插件后会跑两遍：第一次消费掉一次性
 授权，第二次找不到授权，反而把刚被批准的操作拒掉。
 
