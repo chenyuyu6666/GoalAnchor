@@ -393,8 +393,10 @@ server：宿主自己的 `~/.workbuddy/mcp.json` 是 MCP server 唯一的声明�
 授权由 MCP server 签发、门控消费，两边必须指向同一个库，而 MCP server 的工作目录门控看不见：
 宿主按 MCP SDK 的约定用 `cwd = 条目里的 cwd ?? 宿主进程的工作目录` 启动 stdio server
 （在同族 CodeBuddy Code CLI 2.191.1 的安装包里读到：`cwdDir: this.serverParams.cwd ?? process.cwd()`），
-MiniMax Code 则固定用 home 目录。因此三个门控都会读**几个可能的库**：会话所在项目的库、门控自身
-工作目录下的库、以及 home 目录下的库；读到的授权仍绑定会话与精确操作，读第二个库不会放宽授权范围。
+MiniMax Code 则固定用 home 目录。因此三个门控都会读**几个可能的库**：会话所在项目的库与 home
+目录下的库——WorkBuddy 额外读门控进程工作目录下的那一个，StepCode 则按门控进程的工作目录解析
+项目库，MiniMax Code 的 MCP server 固定以 home 目录为工作目录。读到的授权仍绑定会话与精确操作，
+读第二个库不会放宽授权范围。
 门控**不创建库**：库由签发授权的 MCP server 创建，不存在的库里不可能有授权。
 
 每个适配器都在自己的 `paths` 模块里给出**唯一一份**清单 `candidate_grant_stores()`，门控与
