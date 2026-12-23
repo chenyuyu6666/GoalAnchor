@@ -198,6 +198,38 @@
   `grant_stores_read` 字段，列出门控实际会读的库（只列已存在的：门控从不创建库，不存在的库里
   不可能有授权）。StepCode 的 `grants_path`/`audit_path` 也改走共享解析，不再自己拼路径、
   不再写死库文件名。
+- **MiniMax 门控此前可以靠参数里的一个字符串解锁**：判定"这次调用是不是 GoalAnchor 自己的 MCP
+  调用"时，会递归扫描全部参数，任何一个嵌套字典里的 `server: "goalanchor"` 就把这次变更类调用
+  放行——而那些参数只是被调工具的参数。现在只看执行器载荷顶层承载 server/tool 的字段，
+  自由文本里提到 GoalAnchor 不再解锁门控。
+- **MiniMax 门控此前认不出宿主分配给同一个 server 的运行时名**：宿主会给同一来源分配带 `_2`
+  后缀的名字（`goalanchor_2`），门控此前按 server 名精确比对，于是 GoalAnchor 自己的签发器
+  被当成变更类，enforce 模式下再也签不出授权（与 #66 在 StepCode 上修掉的死锁同一类）。现在归一化
+  server 名，并把工具名作为权威信号。
+- **MiniMax 用户作用域的门控此前钉在安装期 checkout 的 `.venv` 上**：仓库被移动或虚拟环境被重建
+  后启动器起不来，而宿主把退出码 0/2 之外的一切都当失败并**放行**这次调用——门控就此失效开放。
+  现在用户作用域用安装时正在运行的解释器，启动器在导入失败时自己输出拒绝并以 2 退出。
+- **MiniMax 的 `matcher` 此前按正则写**：宿主把 matcher 当"精确候选"列表，`mcp__.+` 永远不匹配，
+  每个 `mcp__<server>__<tool>` 调用都绕过门控。现在门控不注册 matcher，由门控自己判定哪些调用
+  需要授权。
+- **MiniMax 双作用域重复注册此前会把已批准的操作拒掉**：用户作用域与项目作用域各注册一次门控，
+  同一次调用被两个处理器各跑一遍，第一遍消费掉一次性授权，第二遍找不到授权就拒绝。现在安装器
+  拒绝重复注册（`--dry-run` 只警告），`verify` 报 `gate_duplicate`/`gate_duplicate_file`，门控另外
+  记录"这次调用已被授权"让重复的处理器放行。
+- **MiniMax 的只读判定此前会放过没列入的变更动词**：`web_publish`、`web_deploy`、`info_publish`
+  这类名字被当成只读。现在改成白名单式判定：只读词表之外的都按变更类处理。
+- **MiniMax 的 `verify` 此前看不出装的是旧门控**：本机装的是 #66 之前的版本（matcher 还是旧的
+  精确候选，MCP 覆盖并未生效），`verify` 却照常报好。现在报 `gate_matcher_stale` 并计入 `ok`。
+- **`goalanchor_preflight` 此前把 host 硬编码成 `antigravity`**：每个适配器写的 MCP 声明都没告诉
+  代理该传哪个 host，授权签发进了 Antigravity 的库，StepCode/MiniMax Code/WorkBuddy 的门控永远
+  读不到它。现在每个宿主写的 MCP 声明都带 `GOALANCHOR_HOST`，preflight 按"显式参数 → 环境变量 →
+  antigravity"解析 host，签发方与门控落在同一个库里。
+- **`peek()`/`consume()` 此前会把授权库文件创建出来**，与"门控从不创建库"这句承诺相反：库应由签发
+  授权的 MCP server 创建。现在读路径用 `mode=ro`、写路径用 `mode=rw` 打开已有的库，文件不存在就
+  直接返回"没有授权"，连目录都不再被创建。
+- **授权签名此前在两侧可能不同**：签发方哈希的是 Python 对象，门控拿到的是宿主给的 JSON 文本再
+  解析回来，而 JSON 只有一种数字类型——`30.0` 到门控那里就是 `30`，两个哈希不同，签好的授权永远
+  消费不掉。现在整数值浮点在哈希前折成整数（超出精确整数范围的浮点保持浮点），两边一致。
 - **CI 的 JavaScript 检查现在覆盖 StepCode 扩展**：此前 `node --test` 只跑
   `tests/js/test_pi_desktop.cjs`，StepCode 扩展的行为测试在 CI 上从不执行，扩展渲染成非法
   JavaScript 也就不会被发现。现在同一个 job 里渲染真实扩展并跑

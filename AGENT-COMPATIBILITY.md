@@ -349,8 +349,32 @@ CodeBuddy Code CLI 2.191.1 上采集到（证据见
 | 宿主 | Skill 根目录 | 强制面 | MCP 配置 | 强制等级 |
 |---|---|---|---|---|
 | WorkBuddy | `~/.workbuddy/skills`（项目 `.workbuddy/skills`） | `~/.workbuddy/settings.json` → `hooks.PreToolUse`；`matcher` 是正则，命中后执行命令型 hook，可用 `permissionDecision` = `deny` / `ask` / `allow` | `~/.workbuddy/mcp.json` | `hooks` 模式 `LIMITED` |
-| MiniMax Code | `~/.minimax/agents/mavis/skills`（主 agent 根目录优先级最高）、`~/.minimax/skills`（项目 `.minimax/skills`） | `~/.minimax/hooks.json`（顶层需 `"enabled": true`）或插件内 `hooks/hooks.json` | 插件 `servers.mcp.json` | `hooks` 模式 `LIMITED` |
+| MiniMax Code | `~/.minimax/agents/mavis/skills`（主 agent 根目录优先级最高）、`~/.minimax/skills`（项目 `.minimax/skills`） | `~/.minimax/hooks.json`（顶层需 `"enabled": true`）或插件内 `hooks/hooks.json`；**门控不注册 `matcher`**——宿主把 matcher 当"精确候选"而不是正则，写 `mcp__.+` 会让每个 MCP 调用绕过门控；不带 matcher 时宿主对每次工具调用都跑处理器，由门控自己判定哪些调用需要授权 | 插件 `servers.mcp.json`（带 `GOALANCHOR_HOST`） | `hooks` 模式 `LIMITED` |
 | StepCode | `~/.stepcode/skills`、`~/.stepcode/agent/skills`、`<项目>/.stepcode/skills`、`~/.agents/skills` | `~/.stepcode/agent/extensions/goalanchor-guard.mjs`：`pi.on('tool_call')` 返回 `{block: true}` 即被宿主拒绝 | `~/.stepcode/config.toml` → `[mcp_servers.goalanchor]` | `extension` 模式 `LIMITED` |
+
+**MiniMax Code 的宿主语义与另外两个不同**，门控按它的语义写：
+
+- `matcher` 是**精确候选**列表而不是正则，所以门控**不注册 matcher**：宿主对每次工具调用都跑
+  处理器，由门控自己判定哪些调用需要一次性授权（只读工具与未知工具照旧放行）。
+- 宿主把**退出码 0 与 2 之外**的一切都当成 hook 失败并**放行**这次调用，所以门控启动器在
+  自己起不来时（导入失败）必须自己输出拒绝并以 2 退出，而不是崩溃——崩溃就是失效开放。
+- 宿主会为同一来源分配带 `_2` 后缀的运行时名，`goalanchor_2` 与 `goalanchor` 是同一个 server；
+  门控按归一化后的名字判断，GoalAnchor 自己的 MCP 工具始终豁免。
+- 用户作用域与项目作用域各注册一次门控时，同一次工具调用会被两个处理器各跑一遍：第一遍消费掉
+  一次性授权，第二遍找不到授权就把已批准的操作拒掉。安装器因此拒绝重复注册（`--dry-run` 只警告），
+  `verify` 报 `gate_duplicate` 与 `gate_duplicate_file`；门控另外记录"这次调用已被授权"，重复的
+  处理器看到记录就放行。
+- `verify` 还报 `gate_matcher_stale`：本机装的是 #66 之前的门控（matcher 还是旧的精确候选）时，
+  MCP 覆盖并没有生效，重装一次即可。
+
+**MCP server 知道自己服务哪个 host**：每个宿主写的 MCP 声明都带 `GOALANCHOR_HOST`，
+`goalanchor_preflight` 按"显式 `host` 参数 → 该环境变量 → `antigravity`"解析 host。签发方因此与
+门控落在同一个库里——否则授权会签进另一个宿主的库，那边的门控永远读不到，每一次变更类调用都被
+判成"没有一次性授权"。
+
+**授权签名在两侧归一**：签发方哈希的是 Python 对象，门控拿到的是宿主给的 JSON 文本再解析回来；
+JSON 只有一种数字类型，`30.0` 到门控那里就是 `30`。整数值浮点在哈希前折成整数（超出精确整数范围
+的浮点保持浮点），两边才算同一个操作——否则签好的授权永远消费不掉。
 
 命令：
 
