@@ -104,7 +104,18 @@ jobs:
           from goalanchor._stepcode.guard import render_extension
 
           store = pathlib.Path("target") / "stepcode-store" / "grants.sqlite3"
-          issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+          issue(
+              store,
+              "session-1",
+              "model-1",
+              [
+                  {"tool": "bash", "input": {"command": "ls"}},
+                  # The record may name the tool the way another host spells it.
+                  {"tool": "Bash", "input": {"command": "echo casing"}},
+                  # The record may spell a number as a float.
+                  {"tool": "bash", "input": {"command": "echo float", "timeout": 30.0}},
+              ],
+          )
           extension = pathlib.Path("target") / "stepcode-guard.mjs"
           extension.write_text(
               render_extension(python=sys.executable, store_path=str(store), enforcement="enforce"),
