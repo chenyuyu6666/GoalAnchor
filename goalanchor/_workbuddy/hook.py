@@ -273,22 +273,27 @@ def _audit(
         pass
 
 
-def _binding_candidates(event: Mapping[str, Any]) -> list[tuple[str, str]]:
+def _binding_candidates(event: Mapping[str, Any]) -> list[tuple[str, str | None]]:
     """Return the ``(conversation_id, model)`` pairs to try, most specific first.
 
     The shared grant store matches a grant when either side is the wildcard.
     A grant issued without a binding is therefore usable from any session,
     while a grant bound to a session or a model is only usable with that
     exact binding.
+
+    A model of ``None`` means the host did not report one: the gate cannot
+    see that binding, so it must not reject a grant because of it.  WorkBuddy
+    reports no model, and a grant the agent bound to its own model would
+    otherwise never be consumable.
     """
 
     session = session_id(event)
     model = model_name(event)
     conversations = [session] if session else []
     conversations.append(WILDCARD)
-    models = [model] if model else []
+    models: list[str | None] = [model] if model else [None]
     models.append(WILDCARD)
-    pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, str | None]] = []
     for conversation in conversations:
         for bound_model in models:
             pair = (conversation, bound_model)

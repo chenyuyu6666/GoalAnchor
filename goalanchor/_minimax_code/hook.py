@@ -313,7 +313,7 @@ def consume_grant(
     store_paths: Sequence[Path],
     *,
     session_id: str,
-    model: str,
+    model: str | None,
     tool: str,
     tool_input: Mapping[str, Any],
 ) -> dict[str, Any] | None:
@@ -322,7 +322,8 @@ def consume_grant(
     The project store comes first so a project keeps its own grants; the home
     store is the one MiniMax Code's own MCP server writes, because the host
     launches a stdio MCP server with the home directory as its working
-    directory.
+    directory.  A model of ``None`` means the host did not report one, and the
+    grant is then accepted whatever model it is bound to.
     """
 
     failure: Exception | None = None
@@ -368,7 +369,9 @@ def decide(
         _audit(audit_path, event, tool=tool, decision="allow", reason=_AUDIT_REASON)
         return "allow", None
     session_id = _text(event.get("session_id"))
-    model = _text(event.get("model")) or "*"
+    # ``None`` means the host did not report a model: the gate must not
+    # reject a grant because of a binding it cannot see.
+    model = _text(event.get("model")) or None
     try:
         grant = consume_grant(
             store_paths,

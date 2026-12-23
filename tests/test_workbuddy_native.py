@@ -437,6 +437,50 @@ def test_the_gate_reads_the_grant_store_of_the_project_the_session_runs_in(
     assert payload["hookSpecificOutput"]["permissionDecision"] == "allow"
 
 
+def test_a_grant_bound_to_a_model_is_consumable_when_the_host_reports_none(
+    workspace: tuple[Path, Path],
+) -> None:
+    """WorkBuddy does not report the model.
+
+    The gate must not reject a grant because of a binding it cannot see: an
+    agent that bound the grant to its own model would be denied for ever.
+    """
+
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "session-1",
+        "claude-sonnet-5-5",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+
+    assert result["allowed"] is True
+
+
+def test_a_grant_bound_to_another_session_is_not_consumable(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The session binding still holds when the model binding does not."""
+
+    _home, project = workspace
+    _grants.issue(
+        _store(project),
+        "another-session",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )
+
+    assert result["allowed"] is False
+
+
 def test_an_mcp_tool_that_chains_an_action_is_not_read_only(
     workspace: tuple[Path, Path],
 ) -> None:

@@ -84,6 +84,34 @@ def test_tool_classification_follows_the_verified_minimax_tool_names() -> None:
     assert hook.GATE_MATCHER == "bash|edit|memory|todowrite|write|mcp_invoke|mcp__.+"
 
 
+def test_a_grant_bound_to_another_model_is_not_consumable(tmp_path: Path) -> None:
+    """The host reports the model, so the binding holds."""
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "sess-1", "another-model", [{"tool": "write", "input": {"path": "a.txt"}}])
+
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}), enforcement="enforce", store_paths=[store]
+    )
+
+    assert decision == "deny"
+
+
+def test_a_grant_bound_to_a_model_is_consumable_when_the_host_reports_none(
+    tmp_path: Path,
+) -> None:
+    """The gate must not reject a grant because of a binding it cannot see."""
+
+    store = tmp_path / "grants.sqlite3"
+    issue(store, "sess-1", "some-model", [{"tool": "write", "input": {"path": "a.txt"}}])
+
+    decision, _reason = hook.decide(
+        _event("write", {"path": "a.txt"}, model=""), enforcement="enforce", store_paths=[store]
+    )
+
+    assert decision == "allow"
+
+
 def test_an_mcp_tool_that_chains_an_action_is_not_read_only() -> None:
     """The read-only verdict comes from the name, so the name has to be read
     carefully: "search_and_replace" changes the workspace."""

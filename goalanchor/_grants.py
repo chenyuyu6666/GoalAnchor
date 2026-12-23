@@ -109,7 +109,7 @@ def _connect(path: Path) -> sqlite3.Connection:
 def issue(
     store_path: str | Path,
     conversation_id: str,
-    model: str,
+    model: str | None,
     operations: Iterable[Mapping[str, Any]],
     *,
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
@@ -117,7 +117,7 @@ def issue(
     """Record one-time grants for *operations* and return what was issued."""
 
     conversation_id = conversation_id.strip() or "*"
-    model = model.strip() or "*"
+    model = (model or "").strip() or "*"
     now = time.time()
     expires = now + max(1, int(ttl_seconds))
     issued: list[dict[str, Any]] = []
@@ -154,27 +154,47 @@ def issue(
 def _find(
     connection: sqlite3.Connection,
     conversation_id: str,
-    model: str,
+    model: str | None,
     sig: str,
     now: float,
 ) -> sqlite3.Row | None:
-    """Return the first grant that matches, without consuming it."""
+    """Return the first grant that matches, without consuming it.
+
+    The model filter is skipped when *model* is ``None``: the caller does not
+    know the model, and a gate must not reject a grant because of a binding
+    it cannot see.  WorkBuddy does not report the model, so a grant the agent
+    bound to its own model would otherwise never be consumable.
+    """
 
     row: sqlite3.Row | None = connection.execute(
         "SELECT id, tool, signature, expires_at FROM grants "
         "WHERE (conversation_id = ? OR conversation_id = '*') "
-        "AND (model = ? OR model = '*') AND signature = ? "
+        "AND (model = ? OR model = '*' OR ? IS NULL) "
+        "AND signature = ? "
         "AND consumed = 0 AND expires_at > ? "
         "ORDER BY created_at ASC LIMIT 1",
-        (conversation_id, model, sig, now),
+        (conversation_id, model, model, sig, now),
     ).fetchone()
     return row
+
+
+def _known_model(model: str | None) -> str | None:
+    """Return the model a gate is bound to, or ``None`` when it is unknown.
+
+    An empty model means "not known": the gate accepts a grant whatever model
+    it is bound to.  The wildcard ``"*"`` keeps its meaning: the grant itself
+    has to be unbound.
+    """
+
+    if model is None:
+        return None
+    return model.strip() or None
 
 
 def peek(
     store_path: str | Path,
     conversation_id: str,
-    model: str,
+    model: str | None,
     tool: str,
     input_data: Mapping[str, Any],
 ) -> dict[str, Any] | None:
@@ -186,8 +206,8 @@ def peek(
     """
 
     conversation_id = conversation_id.strip()
-    model = model.strip()
-    if not conversation_id or not model:
+    model = _known_model(model)
+    if not conversation_id:
         return None
     sig = signature(tool, input_data)
     connection = _connect(Path(store_path))
@@ -208,15 +228,15 @@ def peek(
 def consume(
     store_path: str | Path,
     conversation_id: str,
-    model: str,
+    model: str | None,
     tool: str,
     input_data: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """Consume one matching grant, or return ``None`` when there is none."""
 
     conversation_id = conversation_id.strip()
-    model = model.strip()
-    if not conversation_id or not model:
+    model = _known_model(model)
+    if not conversation_id:
         return None
     sig = signature(tool, input_data)
     now = time.time()

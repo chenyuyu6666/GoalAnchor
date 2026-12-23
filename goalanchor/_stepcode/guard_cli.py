@@ -111,7 +111,7 @@ def _audit(
     store: Path,
     *,
     session: str,
-    model: str,
+    model: str | None,
     tool: str,
     decision: str,
     reason: str,
@@ -123,7 +123,7 @@ def _audit(
         "ts": time.time(),
         "host": HOST,
         "session_id": session,
-        "model": model,
+        "model": model or None,
         "tool": tool,
         "decision": decision,
         "reason": reason,
@@ -156,7 +156,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not isinstance(payload, dict):
         payload = {}
     session = (args.session or "").strip() or "*"
-    model = (args.model or "").strip() or "*"
+    # ``None`` means the host did not report a model: the gate must not
+    # reject a grant because of a binding it cannot see.
+    model = (args.model or "").strip() or None
     enforcement = args.enforcement or "enforce"
 
     if enforcement == "off":

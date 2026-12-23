@@ -393,6 +393,10 @@ MiniMax Code 则固定用 home 目录。因此三个门控都会读**几个可�
 工作目录下的库、以及 home 目录下的库；读到的授权仍绑定会话与精确操作，读第二个库不会放宽授权范围。
 门控**不创建库**：库由签发授权的 MCP server 创建，不存在的库里不可能有授权。
 
+授权的**会话与模型绑定按门控知道的过滤**：WorkBuddy 的宿主不报告模型，门控拿不到这个绑定，
+此时按任意模型匹配——否则 agent 把授权绑到自己的模型名上（agent 知道模型名，却不知道宿主会话 id），
+授权就永远消费不掉。**会话绑定始终严格**：别的会话签发的授权不会被消费掉。
+
 **已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的
 `Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit` 与非 goalanchor 的 MCP 工具、
 MiniMax Code 的 `bash|edit|write|memory|todowrite` 与 MCP 工具、StepCode 的 `bash|edit|write`），
