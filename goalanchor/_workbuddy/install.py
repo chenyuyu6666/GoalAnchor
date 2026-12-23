@@ -414,6 +414,7 @@ def verify(
         "plugin_skill": str(plugin_dir / SKILL_DIR / "SKILL.md"),
         "plugin_skill_exists": (plugin_dir / SKILL_DIR / "SKILL.md").is_file(),
         "grants": str(default_grants_path(root)),
+        "grant_stores_read": [str(store) for store in candidate_grant_stores(root)],
         "audit": str(audit_path(root)),
         "mcp_config": str(mcp_path),
         "mcp_config_exists": mcp_path.is_file(),

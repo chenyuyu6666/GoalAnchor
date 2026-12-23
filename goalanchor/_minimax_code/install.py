@@ -308,6 +308,7 @@ def install(
         "mcp_config": str(mcp_file),
         "skill_dir": str(skill_target),
         "grants_path": str(minimax_paths.grants_path(root)),
+        "grant_stores_read": [str(path) for path in minimax_paths.candidate_grant_stores(root)],
         "audit_path": str(minimax_paths.audit_path(root)),
         "python": interpreter,
         "mcp_command": mcp_command,
@@ -477,6 +478,7 @@ def verify(
         "mcp_registered": MCP_SERVER_NAME in servers,
         "mcp_servers": sorted(servers),
         "grants_path": str(minimax_paths.grants_path(root)),
+        "grant_stores_read": [str(path) for path in minimax_paths.candidate_grant_stores(root)],
         "audit_path": str(minimax_paths.audit_path(root)),
     }
     if manifest.is_file():

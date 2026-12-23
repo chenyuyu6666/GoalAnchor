@@ -374,6 +374,28 @@ def test_the_plugin_directory_is_written_the_way_the_host_reads_it(
     assert not (plugin_dir / "mcp.json").exists()
 
 
+def test_the_report_lists_the_stores_the_gate_reads(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The gate reads every store among its anchors, not one fixed path.
+
+    The report has to name the same files the gate reads, otherwise a user
+    cannot tell which store a grant has to be issued into.
+    """
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+
+    store = paths.default_grants_path(project)
+    _grants.issue(store, "session-1", "model-1", [{"tool": "Bash", "input": {"command": "ls"}}])
+
+    report = install.verify(scope="user", project=project, home=home)
+    assert str(store) in report["grant_stores_read"]
+    # Only stores that exist are listed: a store that does not exist cannot
+    # hold a grant, and the gate never creates one.
+    assert all(Path(path).is_file() for path in report["grant_stores_read"])
+
+
 def test_install_rewrites_the_launcher_when_the_enforcement_mode_changes(
     workspace: tuple[Path, Path],
 ) -> None:

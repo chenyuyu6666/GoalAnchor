@@ -430,6 +430,34 @@ def test_the_extension_behaviour_suite(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
+def test_the_report_lists_the_stores_the_gate_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard reads every store among its anchors, not one fixed path.
+
+    The report has to name the same files the guard reads, otherwise a user
+    cannot tell which store a grant has to be issued into.
+    """
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    # The guard resolves the store from its working directory.
+    monkeypatch.chdir(tmp_path)
+
+    install(scope="user", home=home, skill_source=SOURCE)
+
+    store = paths.grants_path()
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+
+    report = install(scope="user", home=home, skill_source=SOURCE)
+    assert str(store) in report["grant_stores_read"]
+    # Only stores that exist are listed: a store that does not exist cannot
+    # hold a grant, and the guard never creates one.
+    assert all(Path(path).is_file() for path in report["grant_stores_read"])
+
+
 def test_review_profiles_carry_the_role_contract() -> None:
     profiles = render_profiles()
 

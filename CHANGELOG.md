@@ -191,6 +191,13 @@
   命令的 `--enforcement`），宿主自己从不报告它。此前只有 StepCode 的 `verify` 会报它，另外两个
   宿主的用户按文档切到 enforce 之后无从确认切换是否生效。现在三个宿主的 `verify` 都报
   `enforcement` 字段。
+- **报告里的授权库清单现在就是门控真正会读的那些**：三个适配器各自维护"门控会读哪些库"的清单，
+  此前清单写在门控里（内联逻辑），报告里却只给一个固定的库路径——用户据此签发授权，就会签到
+  门控读不到的库里，每次变更类调用都被判成"没有一次性授权"。现在每个适配器都在自己的 `paths`
+  模块里给出唯一一份 `candidate_grant_stores()`，门控与 `install`/`verify` 报告共用它；报告新增
+  `grant_stores_read` 字段，列出门控实际会读的库（只列已存在的：门控从不创建库，不存在的库里
+  不可能有授权）。StepCode 的 `grants_path`/`audit_path` 也改走共享解析，不再自己拼路径、
+  不再写死库文件名。
 - **CI 的 JavaScript 检查现在覆盖 StepCode 扩展**：此前 `node --test` 只跑
   `tests/js/test_pi_desktop.cjs`，StepCode 扩展的行为测试在 CI 上从不执行，扩展渲染成非法
   JavaScript 也就不会被发现。现在同一个 job 里渲染真实扩展并跑

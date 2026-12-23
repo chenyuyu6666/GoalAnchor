@@ -91,14 +91,9 @@ def resolve_stores(store: str | None = None) -> list[Path]:
     if store:
         # An explicitly pinned store is used whether or not it exists yet.
         return [Path(store).expanduser()]
-    from .._grants import host_store_path
+    from .paths import candidate_grant_stores
 
-    candidates = (host_store_path(HOST), host_store_path(HOST, project_root=Path.home()))
-    stores: list[Path] = []
-    for candidate in candidates:
-        if candidate not in stores and candidate.is_file():
-            stores.append(candidate)
-    return stores
+    return candidate_grant_stores()
 
 
 def audit_path(store: Path) -> Path:

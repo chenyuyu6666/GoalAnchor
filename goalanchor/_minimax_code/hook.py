@@ -491,17 +491,12 @@ def _decide_event(event: Mapping[str, Any], enforcement: str) -> tuple[str, str 
     """Resolve the grant stores of one event and decide on it."""
 
     root = _project_root(event)
-    stores = [paths.grants_path(root)]
-    home_store = paths.home_grants_path()
-    if home_store != stores[0]:
-        stores.append(home_store)
     # Only stores that exist are read: the MCP server that issues the grants
     # creates the store, and a store that does not exist cannot hold a grant.
-    existing = [store for store in stores if store.is_file()]
     return decide(
         event,
         enforcement=enforcement,
-        store_paths=existing,
+        store_paths=paths.candidate_grant_stores(root),
         audit_path=paths.audit_path(root),
     )
 

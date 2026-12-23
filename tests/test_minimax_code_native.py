@@ -535,6 +535,32 @@ def test_the_skill_is_installed_into_the_agent_skill_root_and_the_package(tmp_pa
 # --------------------------------------------------------------------------
 
 
+def test_the_report_lists_the_stores_the_gate_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate reads every store among its anchors, not one fixed path.
+
+    The report has to name the same files the gate reads, otherwise a user
+    cannot tell which store a grant has to be issued into.
+    """
+
+    data_dir = tmp_path / "minimax"
+    # The gate resolves the project store from its working directory, so the
+    # test runs in a temporary one.
+    monkeypatch.chdir(tmp_path)
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+
+    store = paths.grants_path(tmp_path)
+    issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert str(store) in report["grant_stores_read"]
+    # Only stores that exist are listed: a store that does not exist cannot
+    # hold a grant, and the gate never creates one.
+    assert all(Path(path).is_file() for path in report["grant_stores_read"])
+
+
 def test_verify_reports_the_installed_enforcement_mode(tmp_path: Path) -> None:
     """The host never reports the mode, so verify has to read it back.
 

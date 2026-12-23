@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 
 CONFIG_DIR_NAME = ".stepcode"
+
+#: Key of this host inside :data:`goalanchor._grants.GRANT_STORE_DIRS`.
+GRANT_HOST = "stepcode"
 AGENT_DIR_NAME = "agent"
 PLUGIN_ID = "goalanchor"
 EXTENSION_FILE = "goalanchor-guard.mjs"
@@ -95,15 +98,47 @@ def grants_path(project_root: str | Path | None = None) -> Path:
     The guard extension does not pin a store: it resolves the store at
     runtime from the working directory of the host, which is where the MCP
     server that issues the grants runs in as well.  This helper is the
-    per-project path the installer reports.
+    per-project path the installer reports, and it resolves the store the
+    same way the shared store does, so the report names the file the guard
+    actually reads.
     """
 
-    base = Path(project_root).expanduser().resolve() if project_root is not None else Path.cwd()
-    return base / ".goalanchor" / "stepcode" / "grants.sqlite3"
+    from .._grants import host_store_path
+
+    return host_store_path(GRANT_HOST, project_root=project_root)
+
+
+def candidate_grant_stores() -> list[Path]:
+    """Return the grant stores the guard may read, most specific first.
+
+    The grant is written by the MCP server, whose working directory the guard
+    cannot see.  Two anchors are plausible and cheap to check: the working
+    directory of the host process - where the MCP server starts unless its
+    entry names another directory - and the user's home directory.
+
+    Only stores that already exist are returned.  The guard never creates
+    one: the MCP server that issues the grants creates the store, and a
+    store that does not exist cannot hold a grant.
+    """
+
+    from .._grants import host_store_path
+
+    candidates = (
+        host_store_path(GRANT_HOST),
+        host_store_path(GRANT_HOST, project_root=Path.home()),
+    )
+    stores: list[Path] = []
+    for candidate in candidates:
+        if candidate not in stores and candidate.is_file():
+            stores.append(candidate)
+    return stores
 
 
 def audit_path(project_root: str | Path | None = None) -> Path:
-    """Return the audit log written by the guard extension."""
+    """Return the audit log written by the guard extension.
 
-    base = Path(project_root).expanduser().resolve() if project_root is not None else Path.cwd()
-    return base / ".goalanchor" / "stepcode" / "audit.jsonl"
+    The guard writes it next to the store it read, so the reported path is
+    derived from the same resolution.
+    """
+
+    return grants_path(project_root).parent / "audit.jsonl"
