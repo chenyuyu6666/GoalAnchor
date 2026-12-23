@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import compat
+from .._grants import HOST_ENV
 from .._hosts.mcp_json import SERVER_NAME as MCP_SERVER_NAME
 from .._hosts.mcp_json import load_json as load_json_object
 from .._hosts.mcp_json import merge_servers, write_json
@@ -334,7 +335,14 @@ def install(
             "type": "stdio",
             "command": python,
             "args": ["-m", "goalanchor.mcp_server"],
-            "env": {"PYTHONPATH": pythonpath(source_root, root)},
+            "env": {
+                "PYTHONPATH": pythonpath(source_root, root),
+                # The MCP server writes into the grant store of the host that
+                # starts it.  Without this the server falls back to the
+                # default host, and the grant lands in a store this gate
+                # never reads - every mutating call would be denied.
+                HOST_ENV: HOST_TARGET,
+            },
         }
         merged = merge_servers(current, {MCP_SERVER_NAME: entry})
         changed = merged != current

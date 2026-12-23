@@ -17,12 +17,60 @@ from typing import Any
 
 import pytest
 
-from goalanchor import _grants
+from goalanchor import _grants, mcp_server
 from goalanchor._workbuddy import cli, hook, install, paths, plugin
 
 CONFIG_DIR_NAME = paths.CONFIG_DIR_NAME
 SKILL_ID = "goalanchor"
 HOST_NAME = "workbuddy"
+
+#: A complete preflight record with one exact operation the gate can consume.
+PREFLIGHT_RECORD = {
+    "contract": {
+        "task_objective": "修复登录超时并交付",
+        "constraints": ["保留 API"],
+        "acceptance_criteria": ["登录回归通过"],
+        "current_blocking_uncertainty": None,
+        "stage": "PLAN",
+        "deliverables": ["修复与测试"],
+    },
+    "work_items": [{
+        "item_id": "W1", "issue": "登录超时", "input_evidence": ["E1"],
+        "action": "修改超时", "expected_decision_impact": "完成回归",
+        "exit_criterion": "登录回归通过", "expected_result": "登录成功",
+        "decision_link": "交付修复",
+        "assumptions": [], "assumptions_verified": False, "unverified_patch_refs": [],
+    }],
+    "structure_review": {},
+    "verify": {
+        "verification_object": "登录修复", "decision_significance": "决定是否交付",
+        "exit_criterion": "固定回归用例全部通过", "observable": True, "finite": True,
+    },
+    "execute": {
+        "plan_state": "VERIFY", "verify_passed": True, "constraints_acknowledged": True,
+        "change_scope": "登录超时", "recovery_path": "恢复原修改",
+    },
+    "operations": [{"tool": "Bash", "input": {"command": "echo ok"}}],
+}
+
+
+def _preflight(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call goalanchor_preflight through the MCP server and decode the answer."""
+
+    response = mcp_server.handle({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "goalanchor_preflight", "arguments": arguments},
+    })
+    assert response is not None
+    result = response["result"]
+    text = result["content"][0]["text"]
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = {"error": text}
+    return {"payload": payload, "is_error": result["isError"]}
 
 
 @pytest.fixture
@@ -32,6 +80,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     for name in (
         "CODEBUDDY_CONFIG_DIR",
         "WORKBUDDY_CONFIG_DIR",
+        "GOALANCHOR_HOST",
         "GOALANCHOR_WORKBUDDY_GRANTS",
         "GOALANCHOR_WORKBUDDY_ROOT",
         "GOALANCHOR_WORKBUDDY_MODEL",
@@ -1053,3 +1102,174 @@ def test_the_hook_module_can_be_started_as_a_process(
     payload = json.loads(result.stdout)
     assert payload["allowed"] is False
     assert result.stderr == ""
+
+
+# --------------------------------------------------------------------------
+# the host that starts the MCP server
+# --------------------------------------------------------------------------
+
+
+def test_the_installed_mcp_entry_names_the_host(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The MCP entry has to say which host starts the server.
+
+    The server writes into the grant store of the host that starts it.
+    Without the name it falls back to the default host, the grant lands in
+    a store this gate never reads, and every mutating call is denied.
+    """
+
+    home, project = workspace
+    install.install(scope="user", project=project, home=home)
+
+    payload = json.loads(
+        (home / CONFIG_DIR_NAME / "mcp.json").read_text(encoding="utf-8")
+    )
+    env = payload["mcpServers"]["goalanchor"]["env"]
+
+    assert env["GOALANCHOR_HOST"] == HOST_NAME
+
+
+def test_the_mcp_server_defaults_to_the_host_of_its_entry(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent names no host; the entry of the server names one.
+
+    Without that the grant would be issued into the store of another host
+    and the gate would deny the operation it was written for.
+    """
+
+    _home, project = workspace
+    store = paths.default_grants_path(project)
+    monkeypatch.setenv("GOALANCHOR_WORKBUDDY_GRANTS", str(store))
+    monkeypatch.setenv("GOALANCHOR_HOST", HOST_NAME)
+
+    answer = _preflight({"conversation_id": "session-1", "record": PREFLIGHT_RECORD})
+
+    assert answer["is_error"] is False
+    assert answer["payload"]["passed"] is True
+    assert answer["payload"]["host"] == HOST_NAME
+    assert store.is_file()
+    assert hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="enforce", root=project
+    )["allowed"] is True
+
+
+def test_the_mcp_server_falls_back_to_the_default_host(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing names a host: the default one is used."""
+
+    _home, project = workspace
+    monkeypatch.setenv("GOALANCHOR_ANTIGRAVITY_GRANTS", str(tmp_path / "grants.db"))
+    monkeypatch.delenv("GOALANCHOR_HOST", raising=False)
+
+    answer = _preflight({"conversation_id": "session-1", "record": PREFLIGHT_RECORD})
+
+    assert answer["is_error"] is False
+    assert answer["payload"]["host"] == "antigravity"
+    assert (tmp_path / "grants.db").is_file()
+
+
+def test_an_explicit_host_wins_over_the_environment(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caller that names a host is never overruled by the environment."""
+
+    _home, project = workspace
+    monkeypatch.setenv("GOALANCHOR_ANTIGRAVITY_GRANTS", str(tmp_path / "grants.db"))
+    monkeypatch.setenv("GOALANCHOR_HOST", HOST_NAME)
+
+    answer = _preflight({
+        "conversation_id": "session-1",
+        "host": "antigravity",
+        "record": PREFLIGHT_RECORD,
+    })
+
+    assert answer["is_error"] is False
+    assert answer["payload"]["host"] == "antigravity"
+
+
+def test_an_unknown_host_is_refused(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host that has no grant store cannot receive a grant."""
+
+    _home, project = workspace
+    monkeypatch.setenv("GOALANCHOR_HOST", "not-a-host")
+
+    answer = _preflight({"conversation_id": "session-1", "record": PREFLIGHT_RECORD})
+
+    assert answer["is_error"] is True
+    assert "unknown grant host" in answer["payload"]["error"]
+
+
+# --------------------------------------------------------------------------
+# a gate never creates a store
+# --------------------------------------------------------------------------
+
+
+def test_reading_a_missing_grant_store_does_not_create_it(tmp_path: Path) -> None:
+    """A store that does not exist cannot hold a grant.
+
+    Creating one would litter every directory the host happens to run in:
+    the gate would leave a database behind in the working directory of a
+    process it only wanted to read.
+    """
+
+    store = tmp_path / "missing" / "grants.sqlite3"
+
+    assert _grants.peek(store, "session-1", "*", "Bash", {"command": "echo ok"}) is None
+    assert _grants.consume(store, "session-1", "*", "Bash", {"command": "echo ok"}) is None
+    assert _grants.cleanup(store) == 0
+
+    assert not store.exists()
+    assert not store.parent.exists()
+
+
+def test_the_gate_does_not_materialise_a_pinned_store(
+    workspace: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pinned store the gate did not find stays absent."""
+
+    _home, project = workspace
+    pinned = tmp_path / "pinned" / "grants.sqlite3"
+    monkeypatch.setenv("GOALANCHOR_WORKBUDDY_GRANTS", str(pinned))
+
+    result = hook.decide_pre_tool_use(
+        _event("Bash", {"command": "echo ok"}), enforcement="audit", root=project
+    )
+
+    assert result["allowed"] is True
+    assert not pinned.exists()
+    assert not pinned.parent.exists()
+
+
+def test_an_existing_grant_store_is_still_readable(
+    workspace: tuple[Path, Path],
+) -> None:
+    """The read-only path sees the grants of a store that exists."""
+
+    _home, project = workspace
+    store = _store(project)
+    _grants.issue(
+        store,
+        "session-1",
+        "*",
+        [{"tool": "Bash", "input": {"command": "echo ok"}}],
+    )
+
+    peeked = _grants.peek(store, "session-1", "*", "Bash", {"command": "echo ok"})
+
+    assert peeked is not None
+    assert peeked["tool"] == "Bash"
+    assert _grants.consume(store, "session-1", "*", "Bash", {"command": "echo ok"}) is not None
+    assert _grants.consume(store, "session-1", "*", "Bash", {"command": "echo ok"}) is None
