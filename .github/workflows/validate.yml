@@ -92,3 +92,43 @@ jobs:
           python-version: '3.11'
       - name: PI-Desktop behavioral and portable bridge checks
         run: node --test tests/js/test_pi_desktop.cjs
+      - name: Install GoalAnchor for the StepCode extension tests
+        run: python -m pip install -e . -r requirements-validation.txt
+      - name: Render the StepCode guard extension
+        run: |
+          python - <<'PY'
+          import pathlib
+          import sys
+
+          from goalanchor._grants import issue
+          from goalanchor._stepcode.guard import render_extension
+
+          store = pathlib.Path("target") / "stepcode-store" / "grants.sqlite3"
+          issue(store, "session-1", "model-1", [{"tool": "bash", "input": {"command": "ls"}}])
+          extension = pathlib.Path("target") / "stepcode-guard.mjs"
+          extension.write_text(
+              render_extension(python=sys.executable, store_path=str(store), enforcement="enforce"),
+              encoding="utf-8",
+          )
+          print(extension)
+          PY
+      - name: StepCode extension behavioral checks
+        env:
+          GOALANCHOR_TEST_EXTENSION: target/stepcode-guard.mjs
+        run: node --test tests/js/test_stepcode_extension.cjs
+      - name: The rendered extension without a pinned store is valid JavaScript
+        run: |
+          python - <<'PY'
+          import pathlib
+          import sys
+
+          from goalanchor._stepcode.guard import render_extension
+
+          extension = pathlib.Path("target") / "stepcode-guard-runtime.mjs"
+          extension.write_text(
+              render_extension(python=sys.executable, store_path=None, enforcement="audit"),
+              encoding="utf-8",
+          )
+          print(extension)
+          PY
+          node --check target/stepcode-guard-runtime.mjs

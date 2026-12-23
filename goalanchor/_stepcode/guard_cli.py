@@ -171,6 +171,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
 
     stores = resolve_stores(args.store)
+    if enforcement == "audit":
+        # Audit mode never blocks: it records what the gate would have done.
+        covered = None
+        for candidate in stores:
+            try:
+                covered = peek(candidate, session, model, args.tool, payload)
+            except Exception as exc:
+                print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
+                return EXIT_ERROR
+            if covered is not None:
+                break
+        reason = (
+            "GoalAnchor audit mode: a one-time grant covers this operation, "
+            "which was not consumed"
+            if covered is not None
+            else f"GoalAnchor audit mode: {_deny_reason(args.tool)}"
+        )
+        _audit(
+            store,
+            session=session,
+            model=model,
+            tool=args.tool,
+            decision="allow",
+            reason=reason,
+            enforcement=enforcement,
+        )
+        return EXIT_ALLOWED
+
     if not stores:
         # No store holds a grant: nothing was ever issued for this host.
         reason = _deny_reason(args.tool)
@@ -185,32 +213,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(reason)
         return EXIT_DENIED
-
-    if enforcement == "audit":
-        for candidate in stores:
-            try:
-                grant = peek(candidate, session, model, args.tool, payload)
-            except Exception as exc:
-                print(f"GoalAnchor: the grant store could not be read ({exc}); blocking the tool call")
-                return EXIT_ERROR
-            if grant is not None:
-                break
-        reason = (
-            "GoalAnchor audit mode: a one-time grant covers this operation, "
-            "which was not consumed"
-            if grant is not None
-            else f"GoalAnchor audit mode: {_deny_reason(args.tool)}"
-        )
-        _audit(
-            store,
-            session=session,
-            model=model,
-            tool=args.tool,
-            decision="allow",
-            reason=reason,
-            enforcement=enforcement,
-        )
-        return EXIT_ALLOWED
 
     for candidate in stores:
         try:

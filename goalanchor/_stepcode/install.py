@@ -230,7 +230,7 @@ def _installed_enforcement(extension: Path) -> str | None:
     except OSError:
         return None
     for mode in ENFORCEMENT_MODES:
-        if f"const ENFORCEMENT = {mode!r}" in source:
+        if f"const ENFORCEMENT = {json.dumps(mode)}" in source:
             return mode
     return None
 

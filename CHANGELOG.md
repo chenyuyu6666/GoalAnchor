@@ -178,6 +178,18 @@
 - **StepCode 的授权库不再冻结在安装期**：扩展此前把安装时的绝对授权库路径写死进源码，而
   `goalanchor_preflight` 按自己的 `cwd` 写库，换项目后签发与消费指向两个库。现在扩展不写死路径，
   由守卫子进程按工作目录解析，与 MCP server 的解析规则一致。
+- **StepCode 的拦截扩展此前渲染出非法 JavaScript**：模板里的值用 Python 的 `repr` 渲染，而
+  扩展不钉死授权库时 `None` 会被写成 `const STORE = None;`——`None` 不是 JavaScript 字面量，
+  整个扩展解析失败，宿主加载不了扩展，于是**每一次工具调用都被拦下**（连只读工具也一起）。
+  现在模板里的值一律用 `json.dumps` 渲染（`const STORE = null;`），`verify` 读 enforcement
+  的解析也跟着改；新增回归测试：未钉死授权库的渲染结果要通过 `node --check`。
+- **StepCode 的 audit 模式此前会拦下工具调用**：门控在"一个授权库都不存在"时直接走拒绝分支，
+  于是 audit 模式下第一次调用就被拒——而 audit 的承诺是"只记录不拦截"。现在 audit 分支先于
+  拒绝分支：没有库时按"没有一次性授权覆盖这次操作"记录后放行；enforce 模式仍然拒绝。
+- **CI 的 JavaScript 检查现在覆盖 StepCode 扩展**：此前 `node --test` 只跑
+  `tests/js/test_pi_desktop.cjs`，StepCode 扩展的行为测试在 CI 上从不执行，扩展渲染成非法
+  JavaScript 也就不会被发现。现在同一个 job 里渲染真实扩展并跑
+  `tests/js/test_stepcode_extension.cjs`，另加一道 `node --check` 检查未钉死授权库的渲染结果。
 - **WorkBuddy 的 `--enforcement` 切换立即生效**：启动器此前只在文件不存在时写一次，于是
   `install(--enforcement audit)` 之后再 `install(--enforcement enforce)` 仍是 audit（实测
   `LAUNCHER REWRITTEN: False`）。现在每次安装都重写启动器，文档所写的切换步骤才成立。
@@ -218,6 +230,12 @@
 
 ### Verified
 
+- 三个原生宿主门控复核（PR #68）：pytest 1,614 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
+  Skill bundle sync 通过；`node --test tests/js/test_stepcode_extension.cjs` 6/6 通过，
+  未钉死授权库的扩展渲染结果 `node --check` 通过。复核期间修掉两处自查出的严重缺陷：扩展渲染出
+  `const STORE = None;`（不是 JavaScript 字面量，整个扩展解析失败，宿主随后拦下每一次工具调用）
+  与 audit 模式在"一个授权库都不存在"时反而拒绝工具调用；两条都补了回归测试。CI 的 JavaScript
+  检查新增"渲染真实扩展并跑行为测试"与"未钉死授权库的渲染结果要过 `node --check`"两步。
 - ZCode 仲裁者字段契约修复（PR #64）：pytest 1,580 passed / 0 failed / 0 skipped；Ruff、Mypy 76 文件、
   Skill bundle sync 通过。四条新断言在修复前均为红灯（提示词契约、StepCode 档案、仲裁者
   多余 `findings` 键、app-server 的 `strict_binding` 拒绝），修复后转绿；新增

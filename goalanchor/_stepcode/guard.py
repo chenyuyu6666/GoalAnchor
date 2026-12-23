@@ -82,12 +82,12 @@ _EXTENSION_TEMPLATE = """\
 
 import {{ spawnSync }} from "node:child_process";
 
-const PYTHON = {python!r};
-const STORE = {store!r};
-const MODULE = {module!r};
-const READ_ONLY = new Set({read_only!r});
-const EXEMPT = {exempt!r};
-const ENFORCEMENT = {enforcement!r};
+const PYTHON = {python};
+const STORE = {store};
+const MODULE = {module};
+const READ_ONLY = new Set({read_only});
+const EXEMPT = {exempt};
+const ENFORCEMENT = {enforcement};
 
 function sessionId(ctx) {{
   try {{
@@ -170,14 +170,17 @@ def render_extension(
 
     if enforcement not in ENFORCEMENT_MODES:
         raise ValueError(f"enforcement must be one of: {', '.join(ENFORCEMENT_MODES)}")
+    # The values are rendered as JSON literals: they are JavaScript, and
+    # Python's repr would write ``None`` for a missing store, which is not a
+    # JavaScript value at all.
     return _EXTENSION_TEMPLATE.format(
         version=version,
-        python=python,
-        store=store_path,
-        module=module,
-        read_only=sorted(READ_ONLY_TOOLS),
-        exempt=list(EXEMPT_PREFIXES),
-        enforcement=enforcement,
+        python=json.dumps(python),
+        store=json.dumps(store_path),
+        module=json.dumps(module),
+        read_only=json.dumps(sorted(READ_ONLY_TOOLS)),
+        exempt=json.dumps(list(EXEMPT_PREFIXES)),
+        enforcement=json.dumps(enforcement),
     )
 
 

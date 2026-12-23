@@ -401,6 +401,16 @@ MiniMax Code 则固定用 home 目录。因此三个门控都会读**几个可�
 此时按任意模型匹配——否则 agent 把授权绑到自己的模型名上（agent 知道模型名，却不知道宿主会话 id），
 授权就永远消费不掉。**会话绑定始终严格**：别的会话签发的授权不会被消费掉。
 
+**enforcement 模式决定门控拦不拦**，三个宿主语义一致：`audit`（三个安装器的出厂默认）只记录不拦截，
+记录里区分"有一次性授权覆盖这次操作"与"没有覆盖"，**即使一个授权库都不存在也照样放行**；
+`enforce` 才在没有精确授权时拒绝变更类调用；`off` 什么都不做。
+
+StepCode 的拦截扩展是从 Python 模板渲染出来的 JavaScript，模板里的值一律按 **JSON 字面量**渲染
+（`json.dumps`），所以未钉死授权库时写的是 `const STORE = null;` 而不是 Python 的 `None`——
+后者不是 JavaScript 字面量，整个扩展会解析失败，宿主随后拦下每一次工具调用。扩展的行为由
+`tests/js/test_stepcode_extension.cjs` 用 `node --test` 驱动真实渲染结果验证，CI 的 JavaScript
+检查会执行它。
+
 **已知边界**：三个强制面只覆盖变更类工具（WorkBuddy 的
 `Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit` 与非 goalanchor 的 MCP 工具、
 MiniMax Code 的 `bash|edit|write|memory|todowrite` 与 MCP 工具、StepCode 的 `bash|edit|write`），

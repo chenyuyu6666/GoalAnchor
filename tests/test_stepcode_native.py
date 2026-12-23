@@ -47,10 +47,45 @@ def test_extension_source_carries_the_guard_module_and_the_exemption() -> None:
     assert guard_cli.__name__.rsplit(".", 1)[-1] == "guard_cli"
     assert "goalanchor._stepcode.guard_cli" in source
     assert "--enforcement" in source
-    assert f"const ENFORCEMENT = {'enforce'!r}" in source
+    assert f"const ENFORCEMENT = {json.dumps('enforce')}" in source
     # The store is resolved at runtime, so one installation serves every
     # project instead of freezing the install-time one.
-    assert "const STORE = None;" in source
+    assert "const STORE = null;" in source
+
+
+def test_the_rendered_extension_is_valid_javascript_without_a_pinned_store(
+    tmp_path: Path,
+) -> None:
+    """The template renders JSON literals.
+
+    A Python ``repr`` would emit ``None`` for the unpinned store, which is
+    not a JavaScript literal, so the whole extension would fail to parse and
+    every tool call would break.
+    """
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node required for the StepCode extension tests")
+    extension = tmp_path / "goalanchor-guard.mjs"
+    extension.write_text(
+        render_extension(python=sys.executable, store_path=None, enforcement="audit"),
+        encoding="utf-8",
+    )
+
+    source = extension.read_text(encoding="utf-8")
+    assert "const STORE = null;" in source
+    assert "None" not in source
+
+    completed = subprocess.run(
+        [node, "--check", str(extension)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=120,
+        encoding="utf-8",
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_the_grant_issuer_is_never_gated() -> None:
@@ -288,6 +323,47 @@ def test_the_guard_finds_a_grant_the_mcp_server_wrote_in_the_home_directory(
     assert code == guard_cli.EXIT_ALLOWED
 
 
+def test_audit_mode_allows_a_tool_call_when_no_store_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit mode observes; it never blocks.
+
+    Without a store nothing was ever issued for this host, so the gate has
+    nothing to report either - but the tool call still has to go through.
+    """
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+
+    code = guard_cli.main(
+        [
+            "consume",
+            "--enforcement",
+            "audit",
+            "--session",
+            "session-1",
+            "--model",
+            "model-1",
+            "--tool",
+            "bash",
+            "--input-json",
+            "{}",
+        ]
+    )
+
+    assert code == guard_cli.EXIT_ALLOWED
+    # The gate resolves the store from its own working directory.
+    store = guard_cli.resolve_store()
+    assert not store.exists()
+    record = json.loads(guard_cli.audit_path(store).read_text(encoding="utf-8").splitlines()[-1])
+    assert record["decision"] == "allow"
+    assert record["enforcement"] == "audit"
+    assert "no one-time grant covers" in record["reason"]
+
+
 def test_the_guard_does_not_create_a_grant_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -420,7 +496,7 @@ def test_install_writes_the_enforcement_mode_and_can_switch_it(tmp_path: Path) -
     extension = paths.extension_path(home)
 
     install(scope="user", home=home, skill_source=SOURCE, python=sys.executable)
-    assert f"const ENFORCEMENT = {'audit'!r}" in extension.read_text(encoding="utf-8")
+    assert f"const ENFORCEMENT = {json.dumps('audit')}" in extension.read_text(encoding="utf-8")
     assert verify(scope="user", home=home)["enforcement"] == "audit"
 
     install(
@@ -430,7 +506,7 @@ def test_install_writes_the_enforcement_mode_and_can_switch_it(tmp_path: Path) -
         python=sys.executable,
         enforcement="enforce",
     )
-    assert f"const ENFORCEMENT = {'enforce'!r}" in extension.read_text(encoding="utf-8")
+    assert f"const ENFORCEMENT = {json.dumps('enforce')}" in extension.read_text(encoding="utf-8")
     assert verify(scope="user", home=home)["enforcement"] == "enforce"
 
 
@@ -445,7 +521,7 @@ def test_install_does_not_pin_the_install_time_project(tmp_path: Path) -> None:
     install(scope="user", home=home, project_root=project, skill_source=SOURCE)
 
     source = paths.extension_path(home).read_text(encoding="utf-8")
-    assert "const STORE = None;" in source
+    assert "const STORE = null;" in source
     assert str(project / ".goalanchor") not in source
 
 
