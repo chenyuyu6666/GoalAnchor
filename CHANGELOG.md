@@ -186,6 +186,11 @@
 - **StepCode 的 audit 模式此前会拦下工具调用**：门控在"一个授权库都不存在"时直接走拒绝分支，
   于是 audit 模式下第一次调用就被拒——而 audit 的承诺是"只记录不拦截"。现在 audit 分支先于
   拒绝分支：没有库时按"没有一次性授权覆盖这次操作"记录后放行；enforce 模式仍然拒绝。
+- **`verify` 现在报出门控实际生效的 enforcement 模式**：模式写在宿主实际执行的东西里
+  （StepCode 扩展的 `const ENFORCEMENT`、WorkBuddy 启动器的 `--enforcement`、MiniMax Code hook
+  命令的 `--enforcement`），宿主自己从不报告它。此前只有 StepCode 的 `verify` 会报它，另外两个
+  宿主的用户按文档切到 enforce 之后无从确认切换是否生效。现在三个宿主的 `verify` 都报
+  `enforcement` 字段。
 - **CI 的 JavaScript 检查现在覆盖 StepCode 扩展**：此前 `node --test` 只跑
   `tests/js/test_pi_desktop.cjs`，StepCode 扩展的行为测试在 CI 上从不执行，扩展渲染成非法
   JavaScript 也就不会被发现。现在同一个 job 里渲染真实扩展并跑

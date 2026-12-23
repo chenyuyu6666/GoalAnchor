@@ -405,6 +405,10 @@ MiniMax Code 则固定用 home 目录。因此三个门控都会读**几个可�
 记录里区分"有一次性授权覆盖这次操作"与"没有覆盖"，**即使一个授权库都不存在也照样放行**；
 `enforce` 才在没有精确授权时拒绝变更类调用；`off` 什么都不做。
 
+模式写在宿主实际执行的东西里——StepCode 扩展的 `const ENFORCEMENT`、WorkBuddy 启动器的
+`--enforcement`、MiniMax Code hook 命令的 `--enforcement`——宿主自己从不报告它，因此三个宿主的
+`verify` 都报 `enforcement` 字段，把门控实际生效的模式读回来给用户看。
+
 StepCode 的拦截扩展是从 Python 模板渲染出来的 JavaScript，模板里的值一律按 **JSON 字面量**渲染
 （`json.dumps`），所以未钉死授权库时写的是 `const STORE = null;` 而不是 Python 的 `None`——
 后者不是 JavaScript 字面量，整个扩展会解析失败，宿主随后拦下每一次工具调用。扩展的行为由

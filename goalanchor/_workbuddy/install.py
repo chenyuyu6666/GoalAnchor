@@ -366,6 +366,24 @@ def _mcp_paths(root: Path, home: str | Path | None) -> list[Path]:
     ]
 
 
+def _installed_enforcement(launcher: Path) -> str | None:
+    """Return the enforcement mode the installed launcher runs with.
+
+    The launcher pins the mode and nothing else, so the mode it carries is
+    the mode the gate is actually enforcing.  ``verify`` has to report it:
+    a user who switched the gate to ``enforce`` needs to see that the
+    switch took effect, and the host never reports the mode itself.
+    """
+
+    try:
+        source = launcher.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for mode in ("audit", "enforce", "off"):
+        if f"--enforcement {mode}" in source:
+            return mode
+    return None
+
 def verify(
     *,
     scope: str = "user",
@@ -456,6 +474,7 @@ def verify(
     launcher = config / "goalanchor" / hook_script_name()
     checks["hook_launcher"] = str(launcher)
     checks["hook_launcher_exists"] = launcher.is_file()
+    checks["enforcement"] = _installed_enforcement(launcher)
     checks["ok"] = bool(
         checks["settings_exists"]
         and checks["goalanchor_hook_entries"]

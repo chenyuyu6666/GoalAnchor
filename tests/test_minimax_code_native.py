@@ -535,6 +535,24 @@ def test_the_skill_is_installed_into_the_agent_skill_root_and_the_package(tmp_pa
 # --------------------------------------------------------------------------
 
 
+def test_verify_reports_the_installed_enforcement_mode(tmp_path: Path) -> None:
+    """The host never reports the mode, so verify has to read it back.
+
+    A user who switched the gate from audit to enforce needs to see that the
+    switch took effect instead of trusting the installer.
+    """
+
+    data_dir = tmp_path / "minimax"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE)
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert report["enforcement"] == "audit"
+
+    install.install(scope="user", data_dir=data_dir, skill_source=SOURCE, enforcement="enforce")
+    report = install.verify(scope="user", data_dir=data_dir)
+    assert report["enforcement"] == "enforce"
+
+
 def test_install_is_idempotent(tmp_path: Path) -> None:
     first = _install(tmp_path)
     second = _install(tmp_path)

@@ -387,9 +387,15 @@ def test_install_rewrites_the_launcher_when_the_enforcement_mode_changes(
     install.install(scope="user", project=project, home=home, enforcement="audit")
     launcher = home / CONFIG_DIR_NAME / "goalanchor" / plugin.hook_script_name()
     assert "--enforcement audit" in launcher.read_text(encoding="utf-8")
+    # The host never reports the mode, so ``verify`` has to read it back from
+    # the launcher the host actually runs.
+    report = install.verify(scope="user", project=project, home=home)
+    assert report["enforcement"] == "audit"
 
     install.install(scope="user", project=project, home=home, enforcement="enforce")
     assert "--enforcement enforce" in launcher.read_text(encoding="utf-8")
+    report = install.verify(scope="user", project=project, home=home)
+    assert report["enforcement"] == "enforce"
 
 
 def test_the_launcher_does_not_pin_the_install_time_project(

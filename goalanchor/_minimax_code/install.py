@@ -397,6 +397,30 @@ def install(
     return plan
 
 
+def _installed_enforcement(gate: Any) -> str | None:
+    """Return the enforcement mode the registered gate runs with.
+
+    The mode lives in the command the host runs, so it is read back from the
+    hook document: a user who switched the gate to ``enforce`` needs to see
+    that the switch took effect, and the host never reports the mode itself.
+    """
+
+    if not isinstance(gate, Mapping):
+        return None
+    handlers = gate.get("hooks")
+    if not isinstance(handlers, list):
+        return None
+    for handler in handlers:
+        if not isinstance(handler, Mapping) or handler.get("name") != GATE_HOOK_NAME:
+            continue
+        command = handler.get("command")
+        if not isinstance(command, str):
+            continue
+        for mode in ("audit", "enforce", "off"):
+            if f"--enforcement {mode}" in command:
+                return mode
+    return None
+
 def verify(
     *,
     scope: str = "user",
@@ -446,6 +470,7 @@ def verify(
         "hooks_enabled": document.get("enabled") is True,
         "gate_registered": gate is not None,
         "gate_matcher": gate.get("matcher") if isinstance(gate, dict) else None,
+        "enforcement": _installed_enforcement(gate),
         "skill_dir": str(skill),
         "skill_installed": (skill / SKILL_FILE).is_file(),
         "mcp_config": str(mcp_file),
